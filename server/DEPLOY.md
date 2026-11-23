@@ -8,7 +8,7 @@ Free Render notes: spins down after ~15 min idle (~1 min wake); filesystem is **
 
 ---
 
-## Option A — Dashboard: New Web Service (recommended for Dilay)
+## Option A — Dashboard: New Web Service (Docker preferred)
 
 1. Open https://dashboard.render.com and sign in.
 2. **New +** → **Web Service**.
@@ -17,11 +17,11 @@ Free Render notes: spins down after ~15 min idle (~1 min wake); filesystem is **
 
 | Field | Value |
 | --- | --- |
-| Name | `harfkule-api` |
+| Name | `harfkule` / `harfkule-api` |
 | Region | Frankfurt (or closest) |
 | Branch | `cursor/testflight-keyboard-api-839c` until PR #1 merges, then `main` |
 | Root Directory | `server` |
-| Runtime | **Docker** |
+| Runtime | **Docker** (preferred) |
 | Dockerfile Path | `./Dockerfile` (relative to Root Directory `server`) |
 | Instance type | **Free** |
 
@@ -36,22 +36,24 @@ Do **not** set `PORT` — Render provides it.
 
 6. Leave **Disk** empty (free plan cannot attach a persistent disk).
 7. Click **Create Web Service** → wait until status is **Live**.
-8. Copy the public URL (e.g. `https://harfkule-api.onrender.com`).
+8. Copy the public URL (e.g. `https://harfkule.onrender.com`).
 9. Smoke: open `https://YOUR-HOST/health` → `{"ok":true,"service":"harfkule-api",...}`  
    First request after idle may take ~30–60s (cold start).
 
-### Alternate: Native Node (no Docker)
+### Fallback: Native Node (no Docker)
 
-Same steps, but:
+Use when the service is already Node (e.g. `https://harfkule.onrender.com`). `tsx` is a **production** dependency so Render’s `npm install --omit=dev` still installs it.
 
 | Field | Value |
 | --- | --- |
 | Runtime | **Node** |
 | Root Directory | `server` |
-| Build Command | `npm ci` |
-| Start Command | `npm start` |
-| Env | `NODE_ENV=production`, `DATA_DIR=./data` |
+| Branch | `cursor/testflight-keyboard-api-839c` (has Dockerfile + this fix) |
+| Build Command | `npm install` |
+| Start Command | `npx tsx src/index.ts` (or `npm start`) |
+| Env | `NODE_ENV=production`, `DATA_DIR=/data` (or `./data`) |
 
+Do **not** set `PORT`. After pushing the `tsx` dependency fix, trigger **Manual Deploy** → **Deploy latest commit** on Render.
 ---
 
 ## Option B — Blueprint
