@@ -1,12 +1,12 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+// Free Render has no /data disk — default to cwd/data (writable).
+// Set DATA_DIR=/tmp/harfkule on free hosts; use /data only with a paid disk.
+const dataDir = path.resolve(
+  (process.env.DATA_DIR || '').trim() || path.join(process.cwd(), 'data'),
+);
 fs.mkdirSync(dataDir, { recursive: true });
 
 export const db = new Database(path.join(dataDir, 'harfkule.sqlite'));
