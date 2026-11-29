@@ -79,7 +79,7 @@ If unset, the server defaults to `./data` under the process cwd (writable on Nod
 
 ## After you have the HTTPS URL
 
-1. Set both `eas.json` `EXPO_PUBLIC_API_URL` values to `https://YOUR-HOST` (no trailing slash).
+1. `eas.json` already has `EXPO_PUBLIC_API_URL=https://harfkule.onrender.com` (preview + production).
 2. Rebuild + TestFlight:
 
 ```bash

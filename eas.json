@@ -17,7 +17,7 @@
         "simulator": false
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://TODO_HOSTED_API_URL"
+        "EXPO_PUBLIC_API_URL": "https://harfkule.onrender.com"
       }
     },
     "production": {
@@ -26,7 +26,7 @@
         "resourceClass": "m-medium"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://TODO_HOSTED_API_URL"
+        "EXPO_PUBLIC_API_URL": "https://harfkule.onrender.com"
       }
     }
 

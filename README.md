@@ -109,7 +109,7 @@ eas.json           # EAS iskeleti
 TestFlight / App Store builds need a public HTTPS API (device cannot use localhost).
 
 1. Deploy `server/` — see [`server/DEPLOY.md`](server/DEPLOY.md) (Fly.io or Render Blueprint via `render.yaml`).
-2. Put the HTTPS URL into `eas.json` → `build.preview.env` and `build.production.env` → `EXPO_PUBLIC_API_URL`.
+2. Production API: `EXPO_PUBLIC_API_URL=https://harfkule.onrender.com` (set in `eas.json`).
 3. Rebuild iOS: `npx eas-cli@latest build -p ios --profile production` then `submit`.
 
 **Yerel 2 oyunculu** API’siz / çevrimdışı çalışır.
