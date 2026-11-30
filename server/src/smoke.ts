@@ -106,10 +106,128 @@ async function main() {
   const friends = await json('/friends', { token: tokenB });
   assert.ok(friends.body.friends.some((f: { username: string }) => f.username === u1));
 
+  // --- Matchmaking: random 1v1 mutual accept ---
+  const u3 = `mm_a_${Date.now().toString(36)}`;
+  const u4 = `mm_b_${Date.now().toString(36)}`;
+  const c = await json('/auth/register', { method: 'POST', body: JSON.stringify({ username: u3 }) });
+  const d = await json('/auth/register', { method: 'POST', body: JSON.stringify({ username: u4 }) });
+  assert.equal(c.res.status, 201, JSON.stringify(c.body));
+  assert.equal(d.res.status, 201, JSON.stringify(d.body));
+  const tokenC = c.body.token as string;
+  const tokenD = d.body.token as string;
+
+  await json('/match/heartbeat', { method: 'POST', token: tokenC });
+  await json('/match/heartbeat', { method: 'POST', token: tokenD });
+  const q1 = await json('/match/queue', { method: 'POST', token: tokenC });
+  assert.equal(q1.res.status, 200, JSON.stringify(q1.body));
+  const q2 = await json('/match/queue', { method: 'POST', token: tokenD });
+  assert.equal(q2.res.status, 200, JSON.stringify(q2.body));
+
+  const stC = await json('/match/status', { token: tokenC });
+  const stD = await json('/match/status', { token: tokenD });
+  assert.ok(stC.body.offers?.length >= 1, JSON.stringify(stC.body));
+  assert.ok(stD.body.offers?.length >= 1, JSON.stringify(stD.body));
+  const offerId = stC.body.offers[0].id as string;
+
+  const accC = await json(`/match/offers/${offerId}/accept`, { method: 'POST', token: tokenC });
+  assert.equal(accC.res.status, 200, JSON.stringify(accC.body));
+  const accD = await json(`/match/offers/${offerId}/accept`, { method: 'POST', token: tokenD });
+  assert.equal(accD.res.status, 200, JSON.stringify(accD.body));
+  assert.ok(accD.body.game?.id || accC.body.game?.id);
+  const mmGameId = (accD.body.game?.id || accC.body.game?.id) as string;
+  assert.equal((accD.body.game || accC.body.game).status, 'active');
+
+  // --- Group lobby: host + username invite + random seat ---
+  const u5 = `grp_h_${Date.now().toString(36)}`;
+  const u6 = `grp_i_${Date.now().toString(36)}`;
+  const u7 = `grp_r_${Date.now().toString(36)}`;
+  const e = await json('/auth/register', { method: 'POST', body: JSON.stringify({ username: u5 }) });
+  const f = await json('/auth/register', { method: 'POST', body: JSON.stringify({ username: u6 }) });
+  const gUser = await json('/auth/register', { method: 'POST', body: JSON.stringify({ username: u7 }) });
+  const tokenE = e.body.token as string;
+  const tokenF = f.body.token as string;
+  const tokenG = gUser.body.token as string;
+
+  const lobbyRes = await json('/match/lobbies', {
+    method: 'POST',
+    token: tokenE,
+    body: JSON.stringify({ partySize: 3 }),
+  });
+  assert.equal(lobbyRes.res.status, 201, JSON.stringify(lobbyRes.body));
+  const lobbyId = lobbyRes.body.lobby.id as string;
+
+  const inv = await json(`/match/lobbies/${lobbyId}/invite`, {
+    method: 'POST',
+    token: tokenE,
+    body: JSON.stringify({ username: u6 }),
+  });
+  assert.equal(inv.res.status, 200, JSON.stringify(inv.body));
+
+  const accInv = await json(`/match/lobbies/${lobbyId}/accept`, { method: 'POST', token: tokenF });
+  assert.equal(accInv.res.status, 200, JSON.stringify(accInv.body));
+
+  await json('/match/heartbeat', { method: 'POST', token: tokenG });
+  const seek = await json(`/match/lobbies/${lobbyId}/seek-random`, {
+    method: 'POST',
+    token: tokenE,
+    body: JSON.stringify({ seeking: true }),
+  });
+  assert.equal(seek.res.status, 200, JSON.stringify(seek.body));
+
+  const qG = await json('/match/queue', { method: 'POST', token: tokenG });
+  assert.equal(qG.res.status, 200, JSON.stringify(qG.body));
+  const stG = await json('/match/status', { token: tokenG });
+  assert.ok(stG.body.offers?.length >= 1 || stG.body.lobbyInvites?.length >= 1, JSON.stringify(stG.body));
+
+  let groupGameId: string | null = null;
+  if (stG.body.offers?.length) {
+    const seatOffer = stG.body.offers[0].id as string;
+    const accSeat = await json(`/match/offers/${seatOffer}/accept`, { method: 'POST', token: tokenG });
+    assert.equal(accSeat.res.status, 200, JSON.stringify(accSeat.body));
+    groupGameId = accSeat.body.game?.id ?? null;
+  } else {
+    const lid = stG.body.lobbyInvites[0].id as string;
+    const accSeat = await json(`/match/lobbies/${lid}/accept`, { method: 'POST', token: tokenG });
+    assert.equal(accSeat.res.status, 200, JSON.stringify(accSeat.body));
+    groupGameId = accSeat.body.game?.id ?? null;
+  }
+
+  // Poll host status if game not returned on last accept
+  if (!groupGameId) {
+    const stE = await json('/match/status', { token: tokenE });
+    groupGameId = stE.body.activeGameId;
+  }
+  assert.ok(groupGameId, 'group game should start');
+  const gGame = await json(`/games/${groupGameId}`, { token: tokenE });
+  assert.equal(gGame.body.game.status, 'active');
+  assert.equal(gGame.body.game.view.players.length, 3);
+
+  // Missing username → bulunamadı
+  const uMissHost = `miss_h_${Date.now().toString(36)}`;
+  const mh = await json('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: uMissHost }),
+  });
+  const lobby2 = await json('/match/lobbies', {
+    method: 'POST',
+    token: mh.body.token,
+    body: JSON.stringify({ partySize: 3 }),
+  });
+  assert.equal(lobby2.res.status, 201, JSON.stringify(lobby2.body));
+  const missInv = await json(`/match/lobbies/${lobby2.body.lobby.id}/invite`, {
+    method: 'POST',
+    token: mh.body.token,
+    body: JSON.stringify({ username: 'yok_boyle_biri_zzz' }),
+  });
+  assert.equal(missInv.res.status, 404);
+  assert.match(String(missInv.body.error), /bulunamadı/i);
+
   console.log('server smoke ok', {
     u1,
     u2,
     gameId,
+    mmGameId,
+    groupGameId,
     score: play.body.game.view.players[0].score,
     words: play.body.game.view.lastWords,
   });

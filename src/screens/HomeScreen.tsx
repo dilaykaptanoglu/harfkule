@@ -62,7 +62,7 @@ export function HomeScreen({ onStartLocal, onOnline, onlineLabel }: Props) {
                 {onlineLabel ? `Lobi · ${onlineLabel}` : 'Çevrimiçi oyna'}
               </Text>
             </Pressable>
-            <Text style={styles.hint}>Kullanıcı adıyla buluş · sıra sıra sunucuda</Text>
+            <Text style={styles.hint}>Rastgele bul · davet · 2–4 kişilik grup</Text>
 
             <Text style={[styles.label, { marginTop: spacing.xl }]}>Yerel 2 oyunculu</Text>
             <TextInput

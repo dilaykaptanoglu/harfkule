@@ -15,20 +15,24 @@ function fillRack(player: Player, bag: TileBag): { player: Player; bag: TileBag 
 
 type TileBag = GameState['bag'];
 
-export function createGame(names?: [string, string]): GameState {
+/** Create a game for 2–4 players (default 2). */
+export function createGame(names?: string[] | [string, string]): GameState {
+  const playerNames =
+    names && names.length >= 2 ? names.slice(0, 4) : ['Oyuncu 1', 'Oyuncu 2'];
   let bag = createBag();
-  const p0: Player = { id: 0, name: names?.[0] ?? 'Oyuncu 1', rack: [], score: 0 };
-  const p1: Player = { id: 1, name: names?.[1] ?? 'Oyuncu 2', rack: [], score: 0 };
+  const players: Player[] = [];
 
-  let r0 = fillRack(p0, bag);
-  bag = r0.bag;
-  let r1 = fillRack(p1, bag);
-  bag = r1.bag;
+  for (let i = 0; i < playerNames.length; i++) {
+    const base: Player = { id: i, name: playerNames[i] ?? `Oyuncu ${i + 1}`, rack: [], score: 0 };
+    const filled = fillRack(base, bag);
+    bag = filled.bag;
+    players.push(filled.player);
+  }
 
   return {
     board: createEmptyBoard(),
     bag,
-    players: [r0.player, r1.player],
+    players,
     currentPlayer: 0,
     pending: [],
     consecutivePasses: 0,
@@ -42,16 +46,16 @@ export function createGame(names?: [string, string]): GameState {
 }
 
 function endIfNeeded(state: GameState): GameState {
-  const [a, b] = state.players;
+  const n = state.players.length;
   // Classic: bag empty and a player empties rack
-  if (state.bag.length === 0 && (a.rack.length === 0 || b.rack.length === 0)) {
+  if (state.bag.length === 0 && state.players.some((p) => p.rack.length === 0)) {
     return finalizeScores(state);
   }
-  // Both players passed twice in a row (4 passes) or 2 passes when bag empty
+  // All players passed twice in a row, or 2 passes when bag empty
   if (state.consecutivePasses >= 2 && state.bag.length === 0) {
     return finalizeScores(state);
   }
-  if (state.consecutivePasses >= 4) {
+  if (state.consecutivePasses >= n * 2) {
     return finalizeScores(state);
   }
   return state;
@@ -61,11 +65,18 @@ function finalizeScores(state: GameState): GameState {
   const players = state.players.map((p) => {
     const leftover = p.rack.reduce((s, t) => s + t.points, 0);
     return { ...p, score: Math.max(0, p.score - leftover) };
-  }) as [Player, Player];
+  });
 
   let winner: GameState['winner'] = 'draw';
-  if (players[0].score > players[1].score) winner = 0;
-  else if (players[1].score > players[0].score) winner = 1;
+  let best = -1;
+  for (const p of players) {
+    if (p.score > best) {
+      best = p.score;
+      winner = p.id;
+    } else if (p.score === best) {
+      winner = 'draw';
+    }
+  }
 
   return {
     ...state,
@@ -75,12 +86,12 @@ function finalizeScores(state: GameState): GameState {
     message:
       winner === 'draw'
         ? 'Berabere!'
-        : `${players[winner].name} kazandı!`,
+        : `${players[winner as number].name} kazandı!`,
   };
 }
 
 function switchTurn(state: GameState, message: string): GameState {
-  const next: 0 | 1 = state.currentPlayer === 0 ? 1 : 0;
+  const next = (state.currentPlayer + 1) % state.players.length;
   return {
     ...state,
     currentPlayer: next,
@@ -104,6 +115,7 @@ export function placePending(
 ): GameState {
   if (state.phase !== 'playing') return state;
   const player = state.players[state.currentPlayer];
+  if (!player) return state;
   const tile = player.rack.find((t) => t.id === tileId);
   if (!tile) return state;
   if (state.board[row][col].tile) return { ...state, message: 'Kare dolu.' };
@@ -152,6 +164,7 @@ export function setBlankLetter(state: GameState, tileId: string, letter: Letter)
 export function confirmPlay(state: GameState): GameState {
   if (state.phase !== 'playing') return state;
   const player = state.players[state.currentPlayer];
+  if (!player) return state;
   const first = !boardHasTiles(state.board);
   const result = validateAndScore(state.board, state.pending, player.rack, first);
   if (!result.ok) {
@@ -169,8 +182,7 @@ export function confirmPlay(state: GameState): GameState {
   updated = filled.player;
   bag = filled.bag;
 
-  const players = [...state.players] as [Player, Player];
-  players[state.currentPlayer] = updated;
+  const players = state.players.map((p, i) => (i === state.currentPlayer ? updated : p));
 
   let next: GameState = {
     ...state,
@@ -196,7 +208,7 @@ export function passTurn(state: GameState): GameState {
     ...state,
     pending: [],
     consecutivePasses: state.consecutivePasses + 1,
-    message: `${state.players[state.currentPlayer].name} pas geçti.`,
+    message: `${state.players[state.currentPlayer]?.name ?? 'Oyuncu'} pas geçti.`,
   };
   next = endIfNeeded(next);
   if (next.phase === 'ended') return next;
@@ -211,6 +223,7 @@ export function exchangeTiles(state: GameState, tileIds: string[]): GameState {
   if (tileIds.length === 0) return { ...state, message: 'Değişecek taş seç.' };
 
   const player = state.players[state.currentPlayer];
+  if (!player) return state;
   const returning = player.rack.filter((t) => tileIds.includes(t.id));
   if (returning.length !== tileIds.length) {
     return { ...state, message: 'Geçersiz taş seçimi.' };
@@ -221,8 +234,7 @@ export function exchangeTiles(state: GameState, tileIds: string[]): GameState {
   const kept = player.rack.filter((t) => !tileIds.includes(t.id));
   const { drawn, bag: nextBag } = drawTiles(bag, returning.length);
   const updated: Player = { ...player, rack: [...kept, ...drawn] };
-  const players = [...state.players] as [Player, Player];
-  players[state.currentPlayer] = updated;
+  const players = state.players.map((p, i) => (i === state.currentPlayer ? updated : p));
 
   const next: GameState = {
     ...state,

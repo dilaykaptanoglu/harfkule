@@ -8,9 +8,9 @@ export type OnlinePlayerView = Omit<Player, 'rack'> & {
 
 export type OnlineGameView = Omit<GameState, 'bag' | 'players' | 'phase'> & {
   bagCount: number;
-  players: [OnlinePlayerView, OnlinePlayerView];
+  players: OnlinePlayerView[];
   phase: 'playing' | 'ended';
-  yourSeat: 0 | 1;
+  yourSeat: number;
   isYourTurn: boolean;
 };
 
@@ -20,7 +20,7 @@ export function clearPassPhone(state: GameState): GameState {
   return { ...state, phase: 'playing' };
 }
 
-export function toOnlineView(state: GameState, seat: 0 | 1): OnlineGameView {
+export function toOnlineView(state: GameState, seat: number): OnlineGameView {
   const players = state.players.map((p, i) => {
     const isYou = i === seat;
     return {
@@ -31,7 +31,7 @@ export function toOnlineView(state: GameState, seat: 0 | 1): OnlineGameView {
       rackCount: p.rack.length,
       isYou,
     };
-  }) as [OnlinePlayerView, OnlinePlayerView];
+  });
 
   return {
     board: state.board,

@@ -1,6 +1,6 @@
 # Render Blueprint (free web service — ephemeral SQLite; no persistent disk on free)
 # Dashboard: New → Blueprint → repo dilaykaptanoglu/harfkule
-# Branch: cursor/testflight-keyboard-api-839c (until merged) or main
+# Branch: cursor/matchmaking-lobbies-bf83 (or main after merge); was testflight-keyboard-api-839c
 # After deploy, copy https://harfkule.onrender.com into eas.json EXPO_PUBLIC_API_URL
 
 services:

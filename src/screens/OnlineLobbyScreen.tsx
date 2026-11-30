@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,7 +11,15 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { api, ApiError, type GameSummary, type PublicUser } from '../api/client';
+import {
+  api,
+  ApiError,
+  type GameSummary,
+  type LobbyPayload,
+  type MatchOffer,
+  type MatchStatus,
+  type PublicUser,
+} from '../api/client';
 import type { Session } from '../api/session';
 import { colors, spacing } from '../theme/theme';
 
@@ -22,38 +30,59 @@ type Props = {
   onBack: () => void;
 };
 
+function secondsLeft(expiresAt: number | null | undefined) {
+  if (!expiresAt) return null;
+  return Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+}
+
 export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Props) {
   const [friends, setFriends] = useState<PublicUser[]>([]);
   const [games, setGames] = useState<GameSummary[]>([]);
-  const [recent, setRecent] = useState<Array<PublicUser & { gameId: string; status: string }>>([]);
+  const [recent, setRecent] = useState<(PublicUser & { gameId: string; status: string })[]>([]);
+  const [match, setMatch] = useState<MatchStatus | null>(null);
   const [query, setQuery] = useState('');
+  const [inviteQuery, setInviteQuery] = useState('');
   const [found, setFound] = useState<(PublicUser & { isFriend: boolean }) | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [groupSize, setGroupSize] = useState<3 | 4>(3);
+  const openedGameRef = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [f, g, r] = await Promise.all([
+      const [f, g, r, m] = await Promise.all([
         api.friends(session.token),
         api.games(session.token),
         api.recent(session.token),
+        api.matchStatus(session.token),
       ]);
       setFriends(f.friends);
       setGames(g.games);
       setRecent(r.recent);
-      setMessage(null);
+      setMatch(m);
+      if (m.activeGameId && openedGameRef.current !== m.activeGameId) {
+        openedGameRef.current = m.activeGameId;
+        onOpenGame(m.activeGameId);
+      }
     } catch (e) {
       setMessage(e instanceof ApiError ? e.message : 'Sunucuya ulaşılamadı.');
     } finally {
       setLoading(false);
     }
-  }, [session.token]);
+  }, [session.token, onOpenGame]);
 
   useEffect(() => {
-    refresh();
-    const t = setInterval(refresh, 3000);
-    return () => clearInterval(t);
+    const t0 = setTimeout(() => {
+      void refresh();
+    }, 0);
+    const t = setInterval(() => {
+      void refresh();
+    }, 2500);
+    return () => {
+      clearTimeout(t0);
+      clearInterval(t);
+    };
   }, [refresh]);
 
   async function search() {
@@ -118,9 +147,160 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
     }
   }
 
+  async function findRandom() {
+    setBusy(true);
+    try {
+      await api.joinQueue(session.token);
+      setMessage('Çevrimiçi rakip aranıyor…');
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Kuyruğa girilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelQueue() {
+    setBusy(true);
+    try {
+      await api.leaveQueue(session.token);
+      setMessage('Arama iptal edildi.');
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'İptal edilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onAcceptOffer(offer: MatchOffer) {
+    setBusy(true);
+    try {
+      const res = await api.acceptOffer(session.token, offer.id);
+      if (res.game?.id) {
+        onOpenGame(res.game.id);
+        return;
+      }
+      setMessage(res.waiting ? 'Rakibin kabulü bekleniyor…' : 'Kabul edildi.');
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Kabul edilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onDeclineOffer(offer: MatchOffer) {
+    setBusy(true);
+    try {
+      await api.declineOffer(session.token, offer.id);
+      setMessage('Eşleşme reddedildi.');
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Reddedilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createGroup(size: 2 | 3 | 4) {
+    setBusy(true);
+    try {
+      await api.createLobby(session.token, size);
+      setMessage(size === 2 ? '1v1 lobi kuruldu.' : `${size} kişilik grup kuruldu.`);
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Lobi kurulamadı.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function inviteToCurrentLobby() {
+    const lobby = match?.lobby;
+    if (!lobby) return;
+    setBusy(true);
+    try {
+      await api.inviteToLobby(session.token, lobby.id, inviteQuery.trim());
+      setInviteQuery('');
+      setMessage('Davet gönderildi.');
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Davet gönderilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleSeekRandom(seeking: boolean) {
+    const lobby = match?.lobby;
+    if (!lobby) return;
+    setBusy(true);
+    try {
+      await api.seekRandom(session.token, lobby.id, seeking);
+      setMessage(seeking ? 'Boş koltuklar için rastgele aranıyor…' : 'Rastgele arama durdu.');
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Arama ayarlanamadı.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function acceptLobby(lobbyId: string) {
+    setBusy(true);
+    try {
+      const res = await api.acceptLobbyInvite(session.token, lobbyId);
+      if (res.game?.id) {
+        onOpenGame(res.game.id);
+        return;
+      }
+      setMessage('Lobiye katıldın.');
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Kabul edilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function declineLobby(lobbyId: string) {
+    setBusy(true);
+    try {
+      await api.declineLobbyInvite(session.token, lobbyId);
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'Reddedilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leaveOrCancelLobby() {
+    const lobby = match?.lobby;
+    if (!lobby) return;
+    setBusy(true);
+    try {
+      if (lobby.hostId === session.user.id) {
+        await api.cancelLobby(session.token, lobby.id);
+        setMessage('Lobi iptal edildi.');
+      } else {
+        await api.leaveLobby(session.token, lobby.id);
+        setMessage('Lobiden ayrıldın.');
+      }
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : 'İşlem başarısız.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const invites = games.filter((g) => g.status === 'pending' && g.opponent.id === session.user.id);
   const outgoing = games.filter((g) => g.status === 'pending' && g.challenger.id === session.user.id);
   const active = games.filter((g) => g.status === 'active' || g.status === 'ended');
+  const lobby = match?.lobby ?? null;
+  const isHost = lobby?.hostId === session.user.id;
 
   return (
     <LinearGradient colors={[colors.bg0, colors.bg1]} style={styles.root}>
@@ -141,7 +321,191 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
           contentContainerStyle={styles.scroll}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={colors.gold} />}
         >
-          <Text style={styles.section}>Arkadaş bul</Text>
+          {/* Match offers (random mutual accept) */}
+          {(match?.offers?.length ?? 0) > 0 ? (
+            <>
+              <Text style={styles.section}>Eşleşme teklifi</Text>
+              {match!.offers.map((o) => {
+                const left = secondsLeft(o.expiresAt);
+                return (
+                  <View key={o.id} style={styles.card}>
+                    <Text style={styles.cardTitle}>
+                      {o.kind === 'duo'
+                        ? `${o.other?.username ?? 'Rakip'} ile eşleştin`
+                        : `${o.other?.username ?? 'Grup'} lobisine davet (${o.partySize} kişi)`}
+                    </Text>
+                    <Text style={styles.meta}>
+                      {o.myStatus === 'accepted'
+                        ? 'Kabulün alındı — diğerleri bekleniyor'
+                        : left != null
+                          ? `${left} sn içinde yanıtla`
+                          : 'Yanıtla'}
+                    </Text>
+                    {o.myStatus !== 'accepted' ? (
+                      <View style={styles.row}>
+                        <Pressable
+                          style={[styles.smallBtn, styles.primaryBtn]}
+                          onPress={() => onAcceptOffer(o)}
+                          disabled={busy}
+                        >
+                          <Text style={[styles.smallBtnText, styles.primaryBtnText]}>Kabul</Text>
+                        </Pressable>
+                        <Pressable style={styles.smallBtn} onPress={() => onDeclineOffer(o)} disabled={busy}>
+                          <Text style={styles.smallBtnText}>Reddet</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </>
+          ) : null}
+
+          {/* Lobby invites (username) */}
+          {(match?.lobbyInvites?.length ?? 0) > 0 ? (
+            <>
+              <Text style={styles.section}>Grup davetleri</Text>
+              {match!.lobbyInvites.map((inv) => (
+                <LobbyInviteCard
+                  key={inv.id}
+                  lobby={inv}
+                  onAccept={() => acceptLobby(inv.id)}
+                  onDecline={() => declineLobby(inv.id)}
+                  busy={busy}
+                />
+              ))}
+            </>
+          ) : null}
+
+          {/* Active lobby */}
+          {lobby && lobby.status === 'open' ? (
+            <>
+              <Text style={styles.section}>
+                Lobin · {lobby.partySize} kişi ({lobby.filledSeats}/{lobby.partySize})
+              </Text>
+              <View style={styles.card}>
+                {lobby.seats.map((s) => (
+                  <Text key={s.seatIndex} style={styles.seatLine}>
+                    {s.seatIndex + 1}.{' '}
+                    {s.status === 'empty'
+                      ? 'Boş'
+                      : s.status === 'invited'
+                        ? `${s.user?.username ?? '?'} (bekleniyor${
+                            secondsLeft(s.inviteExpiresAt) != null
+                              ? ` · ${secondsLeft(s.inviteExpiresAt)}sn`
+                              : ''
+                          })`
+                        : `${s.user?.username ?? '?'}${s.status === 'host' ? ' · kurucu' : ''}`}
+                  </Text>
+                ))}
+                {isHost ? (
+                  <>
+                    <View style={[styles.row, { marginTop: 8 }]}>
+                      <TextInput
+                        style={[styles.input, { flex: 1 }]}
+                        autoCapitalize="none"
+                        value={inviteQuery}
+                        onChangeText={setInviteQuery}
+                        placeholder="Kullanıcı adı davet et"
+                        placeholderTextColor="rgba(247,241,227,0.35)"
+                      />
+                      <Pressable style={styles.smallBtn} onPress={inviteToCurrentLobby} disabled={busy}>
+                        <Text style={styles.smallBtnText}>Davet</Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.row}>
+                      {!lobby.seekingRandom ? (
+                        <Pressable
+                          style={[styles.smallBtn, styles.primaryBtn]}
+                          onPress={() => toggleSeekRandom(true)}
+                          disabled={busy || lobby.filledSeats >= lobby.partySize}
+                        >
+                          <Text style={[styles.smallBtnText, styles.primaryBtnText]}>
+                            Rastgele çevrimiçi bul
+                          </Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable style={styles.smallBtn} onPress={() => toggleSeekRandom(false)} disabled={busy}>
+                          <Text style={styles.smallBtnText}>Aramayı durdur</Text>
+                        </Pressable>
+                      )}
+                      <Pressable style={styles.smallBtn} onPress={leaveOrCancelLobby} disabled={busy}>
+                        <Text style={styles.smallBtnText}>İptal</Text>
+                      </Pressable>
+                    </View>
+                    {lobby.seekingRandom ? (
+                      <Text style={styles.meta}>Boş koltuklar için kuyrukta aranıyor…</Text>
+                    ) : (
+                      <Text style={styles.meta}>
+                        Tüm koltuklar dolup herkes kabul edince oyun başlar.
+                      </Text>
+                    )}
+                  </>
+                ) : (
+                  <Pressable style={styles.smallBtn} onPress={leaveOrCancelLobby} disabled={busy}>
+                    <Text style={styles.smallBtnText}>Ayrıl</Text>
+                  </Pressable>
+                )}
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.section}>Çevrimiçi bul</Text>
+              <View style={styles.card}>
+                {match?.queued ? (
+                  <>
+                    <Text style={styles.cardTitle}>Rakip aranıyor…</Text>
+                    <Text style={styles.meta}>Eşleşme bulununca kabul/reddet göreceksin.</Text>
+                    <Pressable style={styles.smallBtn} onPress={cancelQueue} disabled={busy}>
+                      <Text style={styles.smallBtnText}>İptal</Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <>
+                    <Pressable
+                      style={[styles.smallBtn, styles.primaryBtn]}
+                      onPress={findRandom}
+                      disabled={busy}
+                    >
+                      <Text style={[styles.smallBtnText, styles.primaryBtnText]}>Çevrimiçi bul</Text>
+                    </Pressable>
+                    <Text style={styles.meta}>Rastgele 1v1 · karşılıklı kabul</Text>
+                  </>
+                )}
+              </View>
+
+              <Text style={styles.section}>Grup kur</Text>
+              <View style={styles.card}>
+                <Text style={styles.meta}>Birden fazla kişi ile oyna</Text>
+                <View style={styles.row}>
+                  <Pressable
+                    style={[styles.chip, groupSize === 3 && styles.chipOn]}
+                    onPress={() => setGroupSize(3)}
+                  >
+                    <Text style={[styles.chipText, groupSize === 3 && styles.chipTextOn]}>3 kişi</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.chip, groupSize === 4 && styles.chipOn]}
+                    onPress={() => setGroupSize(4)}
+                  >
+                    <Text style={[styles.chipText, groupSize === 4 && styles.chipTextOn]}>4 kişi</Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  style={[styles.smallBtn, styles.primaryBtn]}
+                  onPress={() => createGroup(groupSize)}
+                  disabled={busy}
+                >
+                  <Text style={[styles.smallBtnText, styles.primaryBtnText]}>Grup kur</Text>
+                </Pressable>
+                <Pressable style={styles.smallBtn} onPress={() => createGroup(2)} disabled={busy}>
+                  <Text style={styles.smallBtnText}>1v1 lobi kur</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
+
+          <Text style={styles.section}>Kullanıcı ara</Text>
           <View style={styles.row}>
             <TextInput
               style={[styles.input, { flex: 1 }]}
@@ -164,7 +528,10 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
                     <Text style={styles.smallBtnText}>Ekle</Text>
                   </Pressable>
                 ) : null}
-                <Pressable style={[styles.smallBtn, styles.primaryBtn]} onPress={() => challenge(found.username)}>
+                <Pressable
+                  style={[styles.smallBtn, styles.primaryBtn]}
+                  onPress={() => challenge(found.username)}
+                >
                   <Text style={[styles.smallBtnText, styles.primaryBtnText]}>Meydan oku</Text>
                 </Pressable>
               </View>
@@ -173,7 +540,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
 
           {invites.length > 0 ? (
             <>
-              <Text style={styles.section}>Gelen davetler</Text>
+              <Text style={styles.section}>Gelen meydan okumalar</Text>
               {invites.map((g) => (
                 <View key={g.id} style={styles.card}>
                   <Text style={styles.cardTitle}>{g.challenger.username} seni bekliyor</Text>
@@ -192,7 +559,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
 
           {outgoing.length > 0 ? (
             <>
-              <Text style={styles.section}>Giden davetler</Text>
+              <Text style={styles.section}>Giden meydan okumalar</Text>
               {outgoing.map((g) => (
                 <View key={g.id} style={styles.card}>
                   <Text style={styles.cardTitle}>{g.opponent.username} — bekleniyor</Text>
@@ -207,12 +574,19 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
           <Text style={styles.section}>Aktif / son oyunlar</Text>
           {active.length === 0 ? <Text style={styles.empty}>Henüz çevrimiçi oyun yok.</Text> : null}
           {active.map((g) => {
-            const other =
-              g.challenger.username === session.user.username ? g.opponent.username : g.challenger.username;
+            const names =
+              g.players && g.players.length > 2
+                ? g.players
+                    .filter((p) => p.username !== session.user.username)
+                    .map((p) => p.username)
+                    .join(', ')
+                : g.challenger.username === session.user.username
+                  ? g.opponent.username
+                  : g.challenger.username;
             return (
               <Pressable key={g.id} style={styles.card} onPress={() => onOpenGame(g.id)}>
                 <Text style={styles.cardTitle}>
-                  vs {other} · {g.status === 'ended' ? 'bitti' : g.waitingOnYou ? 'sira sende' : 'rakip'}
+                  vs {names} · {g.status === 'ended' ? 'bitti' : g.waitingOnYou ? 'sıra sende' : 'rakip'}
                 </Text>
               </Pressable>
             );
@@ -249,6 +623,38 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
         </ScrollView>
       </SafeAreaView>
     </LinearGradient>
+  );
+}
+
+function LobbyInviteCard({
+  lobby,
+  onAccept,
+  onDecline,
+  busy,
+}: {
+  lobby: LobbyPayload;
+  onAccept: () => void;
+  onDecline: () => void;
+  busy: boolean;
+}) {
+  const hostSeat = lobby.seats.find((s) => s.status === 'host');
+  const mySeat = lobby.seats.find((s) => s.isYou);
+  const left = secondsLeft(mySeat?.inviteExpiresAt);
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>
+        {hostSeat?.user?.username ?? 'Kurucu'} · {lobby.partySize} kişilik grup
+      </Text>
+      <Text style={styles.meta}>{left != null ? `${left} sn` : 'Davet'}</Text>
+      <View style={styles.row}>
+        <Pressable style={[styles.smallBtn, styles.primaryBtn]} onPress={onAccept} disabled={busy}>
+          <Text style={[styles.smallBtnText, styles.primaryBtnText]}>Kabul</Text>
+        </Pressable>
+        <Pressable style={styles.smallBtn} onPress={onDecline} disabled={busy}>
+          <Text style={styles.smallBtnText}>Reddet</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -306,6 +712,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cardTitle: { fontFamily: 'DMSans_700Bold', color: colors.cream, fontSize: 15 },
+  seatLine: { fontFamily: 'DMSans_500Medium', color: colors.cream, fontSize: 14 },
+  meta: { fontFamily: 'DMSans_400Regular', color: 'rgba(247,241,227,0.55)', fontSize: 13 },
   smallBtn: {
     paddingVertical: 8,
     paddingHorizontal: 12,
@@ -317,4 +725,14 @@ const styles = StyleSheet.create({
   primaryBtn: { backgroundColor: colors.gold, borderColor: colors.gold },
   primaryBtnText: { color: colors.ink },
   empty: { fontFamily: 'DMSans_400Regular', color: 'rgba(247,241,227,0.45)' },
+  chip: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(126,200,184,0.35)',
+  },
+  chipOn: { backgroundColor: 'rgba(232,196,104,0.2)', borderColor: colors.gold },
+  chipText: { fontFamily: 'DMSans_700Bold', color: colors.cream, fontSize: 13 },
+  chipTextOn: { color: colors.gold },
 });

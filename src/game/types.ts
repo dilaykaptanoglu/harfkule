@@ -63,7 +63,7 @@ export interface PendingPlacement {
 }
 
 export interface Player {
-  id: 0 | 1;
+  id: number;
   name: string;
   rack: Tile[];
   score: number;
@@ -74,8 +74,8 @@ export type GamePhase = 'playing' | 'passPhone' | 'ended';
 export interface GameState {
   board: Cell[][];
   bag: Tile[];
-  players: [Player, Player];
-  currentPlayer: 0 | 1;
+  players: Player[];
+  currentPlayer: number;
   pending: PendingPlacement[];
   consecutivePasses: number;
   phase: GamePhase;
@@ -83,7 +83,7 @@ export interface GameState {
   lastWords: string[];
   message: string | null;
   moveCount: number;
-  winner: 0 | 1 | 'draw' | null;
+  winner: number | 'draw' | null;
 }
 
 export interface PlayResult {

@@ -19,7 +19,7 @@ Free Render notes: spins down after ~15 min idle (~1 min wake); filesystem is **
 | --- | --- |
 | Name | `harfkule` / `harfkule-api` |
 | Region | Frankfurt (or closest) |
-| Branch | `cursor/testflight-keyboard-api-839c` until PR #1 merges, then `main` |
+| Branch | Matchmaking PR branch `cursor/matchmaking-lobbies-bf83` (includes live API fixes), or `main` after merge |
 | Root Directory | `server` |
 | Runtime | **Docker** (preferred) |
 | Dockerfile Path | `./Dockerfile` (relative to Root Directory `server`) |
@@ -48,7 +48,7 @@ Use when the service is already Node (e.g. `https://harfkule.onrender.com`). `ts
 | --- | --- |
 | Runtime | **Node** |
 | Root Directory | `server` |
-| Branch | `cursor/testflight-keyboard-api-839c` |
+| Branch | `cursor/matchmaking-lobbies-bf83` (or `main` after merge) |
 | Build Command | `npm install` |
 | Start Command | `npx tsx src/index.ts` (or `npm start`) |
 | Env | `NODE_ENV=production`, `DATA_DIR=/tmp/harfkule` |
