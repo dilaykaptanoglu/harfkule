@@ -1,14 +1,16 @@
 import { Router } from 'express';
 import { v4 as uuid } from 'uuid';
 import { requireAuth, type AuthedRequest } from '../auth.js';
-import { db, type GameRow, type UserRow } from '../db.js';
+import { db, type UserRow } from '../db.js';
 import {
   applyMove,
   getGame,
+  playerIds,
   publicGamePayload,
   startGameState,
   type MoveBody,
 } from '../gameService.js';
+import { notifyUser, pushCopy } from '../push.js';
 
 export const gamesRouter = Router();
 gamesRouter.use(requireAuth);
@@ -101,6 +103,11 @@ gamesRouter.post('/challenge', (req, res) => {
      VALUES (?, ?, ?, 'pending', 0, NULL, ?, ?)`,
   ).run(id, user.id, opponent.id, now, now);
 
+  notifyUser(opponent.id, {
+    ...pushCopy.invite(user.username),
+    data: { type: 'invite', gameId: id },
+  });
+
   const game = getGame(id)!;
   res.status(201).json({ game: publicGamePayload(game, user) });
 });
@@ -141,6 +148,11 @@ gamesRouter.post('/:id/accept', (req, res) => {
     now,
   );
 
+  notifyUser(challenger.id, {
+    ...pushCopy.accept(user.username),
+    data: { type: 'accept', gameId: game.id },
+  });
+
   res.json({ game: publicGamePayload(getGame(game.id)!, user) });
 });
 
@@ -159,7 +171,12 @@ gamesRouter.post('/:id/decline', (req, res) => {
     res.status(400).json({ error: 'Davet beklenmiyor.' });
     return;
   }
+  const otherId = game.opponent_id === user.id ? game.challenger_id : game.opponent_id;
   db.prepare(`UPDATE games SET status = 'declined', updated_at = ? WHERE id = ?`).run(Date.now(), game.id);
+  notifyUser(otherId, {
+    ...pushCopy.decline(user.username),
+    data: { type: 'decline', gameId: game.id },
+  });
   res.json({ ok: true });
 });
 
@@ -191,5 +208,18 @@ gamesRouter.post('/:id/move', (req, res) => {
     res.status(400).json({ error: result.error });
     return;
   }
+
+  const next = result.state;
+  if (next.phase !== 'ended') {
+    const ids = playerIds(getGame(game.id)!);
+    const nextUserId = ids[next.currentPlayer];
+    if (nextUserId && nextUserId !== user.id) {
+      notifyUser(nextUserId, {
+        ...pushCopy.yourTurn(user.username),
+        data: { type: 'your_turn', gameId: game.id },
+      });
+    }
+  }
+
   res.json({ game: publicGamePayload(getGame(game.id)!, user) });
 });

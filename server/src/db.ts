@@ -103,6 +103,15 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_match_offers_status ON match_offers(status);
+
+  CREATE TABLE IF NOT EXISTS device_tokens (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id);
 `);
 
 /** Best-effort migrations for existing DBs. */
