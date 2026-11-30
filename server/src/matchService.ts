@@ -10,6 +10,7 @@ import {
   type UserRow,
 } from './db.js';
 import { getGame, publicGamePayload, startMultiGameState } from './gameService.js';
+import { notifyUser, notifyUsers, pushCopy } from './push.js';
 
 function now() {
   return Date.now();
@@ -239,6 +240,11 @@ export function inviteUsername(lobbyId: string, host: UserRow, username: string)
   ).run(target.id, expires, lobbyId, empty.seat_index);
   db.prepare(`UPDATE lobbies SET updated_at = ? WHERE id = ?`).run(now(), lobbyId);
 
+  notifyUser(target.id, {
+    ...pushCopy.invite(host.username),
+    data: { type: 'lobby_invite', lobbyId },
+  });
+
   return { ok: true as const, lobby: publicLobby(lobby, host.id) };
 }
 
@@ -263,6 +269,19 @@ export function acceptLobbyInvite(lobbyId: string, user: UserRow) {
   leaveQueue(user.id);
 
   const started = maybeStartLobby(lobbyId);
+  if (started?.game) {
+    const others = playerIdsFromGame(started.game).filter((id) => id !== user.id);
+    notifyUsers(others, {
+      ...pushCopy.accept(user.username),
+      data: { type: 'game_started', gameId: started.game.id },
+    });
+  } else if (lobby.host_id !== user.id) {
+    notifyUser(lobby.host_id, {
+      ...pushCopy.accept(user.username),
+      data: { type: 'lobby_accept', lobbyId },
+    });
+  }
+
   return {
     ok: true as const,
     lobby: publicLobby(getLobby(lobbyId)!, user.id),
@@ -280,7 +299,25 @@ export function declineLobbyInvite(lobbyId: string, user: UserRow) {
   if (!seat) return { ok: false as const, error: 'Davet yok.' };
 
   expireSeatInvite(seat);
+  if (lobby.host_id !== user.id) {
+    notifyUser(lobby.host_id, {
+      ...pushCopy.decline(user.username),
+      data: { type: 'lobby_decline', lobbyId },
+    });
+  }
   return { ok: true as const };
+}
+
+function playerIdsFromGame(game: { players_json: string | null; challenger_id: string; opponent_id: string }) {
+  if (game.players_json) {
+    try {
+      const parsed = JSON.parse(game.players_json) as string[];
+      if (Array.isArray(parsed) && parsed.length >= 2) return parsed;
+    } catch {
+      /* fall through */
+    }
+  }
+  return [game.challenger_id, game.opponent_id];
 }
 
 function expireSeatInvite(seat: LobbySeatRow) {
@@ -331,6 +368,20 @@ function createDuoOffer(userA: string, userB: string) {
      VALUES (?, 'duo', NULL, NULL, ?, ?, 'pending', 'pending', 'pending', ?, ?)`,
   ).run(id, userA, userB, t + MATCH_OFFER_TTL_MS, t);
   db.prepare(`DELETE FROM match_queue WHERE user_id IN (?, ?)`).run(userA, userB);
+  const a = db.prepare(`SELECT username FROM users WHERE id = ?`).get(userA) as { username: string } | undefined;
+  const b = db.prepare(`SELECT username FROM users WHERE id = ?`).get(userB) as { username: string } | undefined;
+  if (b) {
+    notifyUser(userA, {
+      ...pushCopy.matchReady(b.username),
+      data: { type: 'match_offer', offerId: id },
+    });
+  }
+  if (a) {
+    notifyUser(userB, {
+      ...pushCopy.matchReady(a.username),
+      data: { type: 'match_offer', offerId: id },
+    });
+  }
   return id;
 }
 
@@ -348,6 +399,16 @@ function createSeatOffer(lobbyId: string, seatIndex: number, userId: string) {
      VALUES (?, 'seat', ?, ?, ?, NULL, 'pending', 'accepted', 'pending', ?, ?)`,
   ).run(id, lobbyId, seatIndex, userId, expires, t);
   db.prepare(`DELETE FROM match_queue WHERE user_id = ?`).run(userId);
+  const lobby = getLobby(lobbyId);
+  const host = lobby
+    ? (db.prepare(`SELECT username FROM users WHERE id = ?`).get(lobby.host_id) as
+        | { username: string }
+        | undefined)
+    : undefined;
+  notifyUser(userId, {
+    ...pushCopy.matchReady(host?.username ?? 'bir oyuncu'),
+    data: { type: 'match_offer', offerId: id, lobbyId },
+  });
   return id;
 }
 
@@ -432,7 +493,19 @@ export function acceptMatchOffer(offerId: string, user: UserRow) {
     if (fresh.status_a === 'accepted' && fresh.status_b === 'accepted') {
       db.prepare(`UPDATE match_offers SET status = 'accepted' WHERE id = ?`).run(offerId);
       const game = startDuoGame(fresh.user_a_id, fresh.user_b_id!);
+      const otherId = user.id === fresh.user_a_id ? fresh.user_b_id! : fresh.user_a_id;
+      notifyUser(otherId, {
+        ...pushCopy.accept(user.username),
+        data: { type: 'accept', gameId: game.id },
+      });
       return { ok: true as const, game: publicGamePayload(game, user), offer: fresh };
+    }
+    const waitingOther = user.id === offer.user_a_id ? offer.user_b_id : offer.user_a_id;
+    if (waitingOther) {
+      notifyUser(waitingOther, {
+        ...pushCopy.accept(user.username),
+        data: { type: 'match_accept', offerId },
+      });
     }
     return { ok: true as const, game: null, waiting: true };
   }
@@ -448,7 +521,20 @@ export function acceptMatchOffer(offerId: string, user: UserRow) {
   ).run(offer.lobby_id, offer.seat_index);
   db.prepare(`UPDATE lobbies SET updated_at = ? WHERE id = ?`).run(now(), offer.lobby_id);
 
+  const lobby = getLobby(offer.lobby_id);
   const started = maybeStartLobby(offer.lobby_id);
+  if (started?.game) {
+    const others = playerIdsFromGame(started.game).filter((id) => id !== user.id);
+    notifyUsers(others, {
+      ...pushCopy.accept(user.username),
+      data: { type: 'game_started', gameId: started.game.id },
+    });
+  } else if (lobby && lobby.host_id !== user.id) {
+    notifyUser(lobby.host_id, {
+      ...pushCopy.accept(user.username),
+      data: { type: 'lobby_accept', lobbyId: offer.lobby_id },
+    });
+  }
   return {
     ok: true as const,
     game: started?.game ? publicGamePayload(started.game, user) : null,

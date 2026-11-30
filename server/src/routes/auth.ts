@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { v4 as uuid } from 'uuid';
 import { requireAuth, validateUsername, normalizeUsername, type AuthedRequest } from '../auth.js';
 import { db, type UserRow } from '../db.js';
+import { removeDeviceToken, saveDeviceToken } from '../push.js';
 
 export const authRouter = Router();
 
@@ -55,4 +56,28 @@ authRouter.post('/login', (req, res) => {
 authRouter.get('/me', requireAuth, (req, res) => {
   const user = (req as AuthedRequest).user;
   res.json({ user: { id: user.id, username: user.username, displayName: user.display_name } });
+});
+
+authRouter.post('/push-token', requireAuth, (req, res) => {
+  const user = (req as AuthedRequest).user;
+  const token = String(req.body?.token ?? '').trim();
+  if (!token) {
+    res.status(400).json({ error: 'token gerekli.' });
+    return;
+  }
+  try {
+    saveDeviceToken(user.id, token);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : 'Geçersiz token.' });
+  }
+});
+
+authRouter.delete('/push-token', requireAuth, (req, res) => {
+  const user = (req as AuthedRequest).user;
+  const fromBody = req.body?.token != null ? String(req.body.token).trim() : '';
+  const fromQuery = req.query?.token != null ? String(req.query.token).trim() : '';
+  const token = fromBody || fromQuery || undefined;
+  removeDeviceToken(user.id, token);
+  res.json({ ok: true });
 });

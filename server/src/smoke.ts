@@ -222,6 +222,34 @@ async function main() {
   assert.equal(missInv.res.status, 404);
   assert.match(String(missInv.body.error), /bulunamadı/i);
 
+  // --- Push token register / clear ---
+  const pushTok = `ExponentPushToken[smoke_${Date.now().toString(36)}]`;
+  const regPush = await json('/auth/push-token', {
+    method: 'POST',
+    token: tokenB,
+    body: JSON.stringify({ token: pushTok }),
+  });
+  assert.equal(regPush.res.status, 200, JSON.stringify(regPush.body));
+  const pushRow = db
+    .prepare(`SELECT user_id FROM device_tokens WHERE token = ?`)
+    .get(pushTok) as { user_id: string } | undefined;
+  assert.ok(pushRow);
+  assert.equal(pushRow.user_id, b.body.user.id);
+
+  const badPush = await json('/auth/push-token', {
+    method: 'POST',
+    token: tokenB,
+    body: JSON.stringify({ token: 'not-a-token' }),
+  });
+  assert.equal(badPush.res.status, 400);
+
+  const unreg = await json(`/auth/push-token?token=${encodeURIComponent(pushTok)}`, {
+    method: 'DELETE',
+    token: tokenB,
+  });
+  assert.equal(unreg.res.status, 200, JSON.stringify(unreg.body));
+  assert.equal(db.prepare(`SELECT 1 FROM device_tokens WHERE token = ?`).get(pushTok), undefined);
+
   console.log('server smoke ok', {
     u1,
     u2,

@@ -125,6 +125,19 @@ export const api = {
       body: { username, token },
     }),
   me: (token: string) => request<{ user: PublicUser }>('/auth/me', { token }),
+  registerPushToken: (token: string, pushToken: string) =>
+    request<{ ok: boolean }>('/auth/push-token', {
+      method: 'POST',
+      token,
+      body: { token: pushToken },
+    }),
+  unregisterPushToken: (token: string, pushToken?: string) =>
+    request<{ ok: boolean }>(
+      pushToken
+        ? `/auth/push-token?token=${encodeURIComponent(pushToken)}`
+        : '/auth/push-token',
+      { method: 'DELETE', token },
+    ),
   friends: (token: string) =>
     request<{ friends: Array<PublicUser & { addedAt: number }> }>('/friends', { token }),
   searchUser: (token: string, username: string) =>

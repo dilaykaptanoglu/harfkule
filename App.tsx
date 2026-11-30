@@ -11,6 +11,10 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { createGame } from './src/game/engine';
 import type { GameState } from './src/game/types';
 import { clearSession, loadSession, type Session } from './src/api/session';
+import {
+  registerPushForSession,
+  unregisterPushForSession,
+} from './src/notifications/push';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { GameScreen } from './src/screens/GameScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
@@ -35,7 +39,10 @@ export default function App() {
 
   useEffect(() => {
     loadSession()
-      .then((s) => setSession(s))
+      .then((s) => {
+        setSession(s);
+        if (s) void registerPushForSession(s.token);
+      })
       .finally(() => setBooting(false));
   }, []);
 
@@ -55,11 +62,12 @@ export default function App() {
   }, [session]);
 
   const logout = useCallback(async () => {
+    if (session) await unregisterPushForSession(session.token);
     await clearSession();
     setSession(null);
     setOnlineGameId(null);
     setScreen('home');
-  }, []);
+  }, [session]);
 
   const openOnlineGame = useCallback((id: string) => {
     setOnlineGameId(id);
@@ -87,6 +95,7 @@ export default function App() {
       <AuthScreen
         onAuthed={(s) => {
           setSession(s);
+          void registerPushForSession(s.token);
           setScreen('lobby');
         }}
         onBack={() => setScreen('home')}
