@@ -61,6 +61,11 @@ export default function App() {
     setScreen('home');
   }, []);
 
+  const openOnlineGame = useCallback((id: string) => {
+    setOnlineGameId(id);
+    setScreen('onlineGame');
+  }, []);
+
   if (!fontsLoaded || booting) {
     return (
       <View style={styles.boot}>
@@ -91,10 +96,7 @@ export default function App() {
     body = (
       <OnlineLobbyScreen
         session={session}
-        onOpenGame={(id) => {
-          setOnlineGameId(id);
-          setScreen('onlineGame');
-        }}
+        onOpenGame={openOnlineGame}
         onLogout={logout}
         onBack={() => setScreen('home')}
       />

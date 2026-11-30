@@ -1,4 +1,4 @@
-import { API_URL } from './config';
+import { API_URL, API_URL_UNCONFIGURED } from './config';
 import type { Session } from './session';
 import type { OnlineGameView } from '../game/onlineView';
 import type { PendingPlacement } from '../game/types';
@@ -15,15 +15,30 @@ async function request<T>(
   path: string,
   opts: { method?: string; body?: unknown; token?: string } = {},
 ): Promise<T> {
+  if (API_URL_UNCONFIGURED && !__DEV__) {
+    throw new ApiError(
+      0,
+      'Çevrimiçi API adresi henüz ayarlanmadı. Yerel oyun çevrimdışı çalışır.',
+    );
+  }
+
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
 
-  const res = await fetch(`${API_URL}${path}`, {
-    method: opts.method || 'GET',
-    headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method: opts.method || 'GET',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      'Sunucuya ulaşılamadı. İnternet bağlantını kontrol et veya yerel oyunu dene.',
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ApiError(res.status, data.error || `İstek başarısız (${res.status})`);
@@ -39,6 +54,7 @@ export type GameSummary = {
   updatedAt: number;
   challenger: { id: string; username: string };
   opponent: { id: string; username: string };
+  players?: Array<{ id: string; username: string }>;
   waitingOnYou?: boolean;
 };
 
@@ -46,10 +62,54 @@ export type GamePayload = {
   id: string;
   status: string;
   updatedAt: number;
-  you: PublicUser & { seat: 0 | 1 };
+  you: PublicUser & { seat: number };
+  players?: PublicUser[];
   challenger: PublicUser;
   opponent: PublicUser;
   view: OnlineGameView | null;
+};
+
+export type LobbySeat = {
+  seatIndex: number;
+  status: 'host' | 'empty' | 'invited' | 'accepted' | 'declined';
+  user: PublicUser | null;
+  inviteExpiresAt: number | null;
+  isYou: boolean;
+};
+
+export type LobbyPayload = {
+  id: string;
+  hostId: string;
+  partySize: number;
+  status: string;
+  seekingRandom: boolean;
+  gameId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  seats: LobbySeat[];
+  filledSeats: number;
+  ready: boolean;
+};
+
+export type MatchOffer = {
+  id: string;
+  kind: 'duo' | 'seat';
+  status: string;
+  myStatus: string | null;
+  expiresAt: number;
+  other: PublicUser | null;
+  lobbyId: string | null;
+  seatIndex: number | null;
+  partySize: number | null;
+};
+
+export type MatchStatus = {
+  online: boolean;
+  queued: boolean;
+  lobby: LobbyPayload | null;
+  offers: MatchOffer[];
+  lobbyInvites: LobbyPayload[];
+  activeGameId: string | null;
 };
 
 export const api = {
@@ -104,6 +164,58 @@ export const api = {
       | { type: 'pass' }
       | { type: 'exchange'; tileIds: string[] },
   ) => request<{ game: GamePayload }>(`/games/${gameId}/move`, { method: 'POST', token, body }),
+
+  heartbeat: (token: string) =>
+    request<{ ok: boolean; online: boolean }>('/match/heartbeat', { method: 'POST', token }),
+  matchStatus: (token: string) => request<MatchStatus>('/match/status', { token }),
+  joinQueue: (token: string) =>
+    request<MatchStatus & { ok: boolean; queued: boolean }>('/match/queue', {
+      method: 'POST',
+      token,
+    }),
+  leaveQueue: (token: string) =>
+    request<{ ok: boolean; queued: boolean }>('/match/queue', { method: 'DELETE', token }),
+  acceptOffer: (token: string, offerId: string) =>
+    request<{ ok: boolean; game?: GamePayload | null; waiting?: boolean; lobby?: LobbyPayload }>(
+      `/match/offers/${offerId}/accept`,
+      { method: 'POST', token },
+    ),
+  declineOffer: (token: string, offerId: string) =>
+    request<{ ok: boolean }>(`/match/offers/${offerId}/decline`, { method: 'POST', token }),
+  createLobby: (token: string, partySize: 2 | 3 | 4) =>
+    request<{ ok: boolean; lobby: LobbyPayload }>('/match/lobbies', {
+      method: 'POST',
+      token,
+      body: { partySize },
+    }),
+  getLobby: (token: string, lobbyId: string) =>
+    request<{ lobby: LobbyPayload }>(`/match/lobbies/${lobbyId}`, { token }),
+  inviteToLobby: (token: string, lobbyId: string, username: string) =>
+    request<{ ok: boolean; lobby: LobbyPayload }>(`/match/lobbies/${lobbyId}/invite`, {
+      method: 'POST',
+      token,
+      body: { username },
+    }),
+  seekRandom: (token: string, lobbyId: string, seeking = true) =>
+    request<{ ok: boolean; lobby: LobbyPayload }>(`/match/lobbies/${lobbyId}/seek-random`, {
+      method: 'POST',
+      token,
+      body: { seeking },
+    }),
+  acceptLobbyInvite: (token: string, lobbyId: string) =>
+    request<{ ok: boolean; lobby: LobbyPayload; game: GamePayload | null }>(
+      `/match/lobbies/${lobbyId}/accept`,
+      { method: 'POST', token },
+    ),
+  declineLobbyInvite: (token: string, lobbyId: string) =>
+    request<{ ok: boolean }>(`/match/lobbies/${lobbyId}/decline`, { method: 'POST', token }),
+  leaveLobby: (token: string, lobbyId: string) =>
+    request<{ ok: boolean; lobby?: LobbyPayload }>(`/match/lobbies/${lobbyId}/leave`, {
+      method: 'POST',
+      token,
+    }),
+  cancelLobby: (token: string, lobbyId: string) =>
+    request<{ ok: boolean }>(`/match/lobbies/${lobbyId}/cancel`, { method: 'POST', token }),
 };
 
 export async function sessionFromRegister(username: string): Promise<Session> {

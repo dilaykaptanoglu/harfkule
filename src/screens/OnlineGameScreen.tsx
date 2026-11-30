@@ -29,20 +29,12 @@ function toBoardState(view: OnlineGameView, pending: PendingPlacement[]): GameSt
   return {
     board: view.board,
     bag: [],
-    players: [
-      {
-        id: 0,
-        name: view.players[0].name,
-        score: view.players[0].score,
-        rack: view.players[0].isYou ? view.players[0].rack : [],
-      },
-      {
-        id: 1,
-        name: view.players[1].name,
-        score: view.players[1].score,
-        rack: view.players[1].isYou ? view.players[1].rack : [],
-      },
-    ],
+    players: view.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score,
+      rack: p.isYou ? p.rack : [],
+    })),
     currentPlayer: view.yourSeat,
     pending,
     consecutivePasses: view.consecutivePasses,
@@ -82,9 +74,16 @@ export function OnlineGameScreen({ session, gameId, onExit }: Props) {
   }, [gameId, session.token]);
 
   useEffect(() => {
-    refresh();
-    const t = setInterval(refresh, 2000);
-    return () => clearInterval(t);
+    const t0 = setTimeout(() => {
+      void refresh();
+    }, 0);
+    const t = setInterval(() => {
+      void refresh();
+    }, 2000);
+    return () => {
+      clearTimeout(t0);
+      clearInterval(t);
+    };
   }, [refresh]);
 
   const view = payload?.view ?? null;
@@ -182,7 +181,7 @@ export function OnlineGameScreen({ session, gameId, onExit }: Props) {
     );
   }
 
-  const opponent = view.players[view.yourSeat === 0 ? 1 : 0];
+  const currentOpponent = view.players[view.currentPlayer];
 
   return (
     <LinearGradient colors={[colors.bg0, colors.bg1]} style={styles.root}>
@@ -197,7 +196,15 @@ export function OnlineGameScreen({ session, gameId, onExit }: Props) {
 
         <View style={styles.scores}>
           {view.players.map((p) => (
-            <View key={p.id} style={[styles.scoreCard, p.isYou && view.isYourTurn && styles.scoreActive]}>
+            <View
+              key={p.id}
+              style={[
+                styles.scoreCard,
+                (p.isYou && view.isYourTurn) || (!p.isYou && view.currentPlayer === p.id)
+                  ? styles.scoreActive
+                  : null,
+              ]}
+            >
               <Text style={styles.scoreName} numberOfLines={1}>
                 {p.name}
                 {p.isYou ? ' (sen)' : ''}
@@ -215,7 +222,7 @@ export function OnlineGameScreen({ session, gameId, onExit }: Props) {
               ? view.message
               : view.isYourTurn
                 ? 'Sıra sende'
-                : `${opponent.name} oynuyor…`}
+                : `${currentOpponent?.name ?? 'Rakip'} oynuyor…`}
           </Text>
           {view.message && view.phase !== 'ended' ? (
             <Text style={styles.message}>{view.message}</Text>
@@ -344,9 +351,17 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     opacity: 0.8,
   },
-  scores: { flexDirection: 'row', gap: 8, paddingHorizontal: spacing.md, marginBottom: spacing.sm },
+  scores: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+  },
   scoreCard: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '40%',
+    minWidth: 72,
     backgroundColor: 'rgba(247,241,227,0.06)',
     borderRadius: 12,
     paddingVertical: 8,
