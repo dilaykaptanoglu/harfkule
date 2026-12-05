@@ -1,6 +1,6 @@
 # HarfKule
 
-Türkçe Scrabble / Kelimelik tarzı harf oyunu. Expo (React Native) ile iOS App Store hedefi; yerel pass-and-play + kullanıcı adıyla çevrimiçi arkadaş maçı.
+Türkçe Scrabble / Kelimelik tarzı harf oyunu. Expo (React Native) ile iOS App Store hedefi; kullanıcı adıyla çevrimiçi arkadaş maçı, davet ve rastgele eşleşme.
 
 ## Çalıştırma
 
@@ -46,7 +46,7 @@ Ayrıntılı çevrimiçi notlar: proje store’daki `docs/harfkule-multiplayer.m
 
 - 15×15 klasik tahta, H²/H³/K²/K³ çarpanları
 - Türkçe harf torbası (100 taş: 98 harf + 2 joker)
-- Rafta 7 taş; aynı cihazda 2 oyuncu sıra sıra
+- Rafta 7 taş; çevrimiçi 2–4 oyuncu
 - Kelime doğrulama: paketlenmiş Türkçe kelime listesi
 - Pas / taş değiştir / bingo (+50) / torba bitince bitiş
 
@@ -99,7 +99,7 @@ server/            # Express + SQLite API
 src/api/           # istemci HTTP + oturum
 src/game/          # torba, tahta, kurallar, motor
 src/components/    # tahta, raf, taş UI
-src/screens/       # menü, yerel, lobi, çevrimiçi oyun
+src/screens/       # menü, lobi, çevrimiçi oyun
 assets/data/       # turkish-words.json
 eas.json           # EAS iskeleti
 ```
@@ -112,4 +112,4 @@ TestFlight / App Store builds need a public HTTPS API (device cannot use localho
 2. Production API: `EXPO_PUBLIC_API_URL=https://harfkule.onrender.com` (set in `eas.json`).
 3. Rebuild iOS: `npx eas-cli@latest build -p ios --profile production` then `submit`.
 
-**Yerel 2 oyunculu** API’siz / çevrimdışı çalışır.
+Oyun çevrimiçi API gerektirir (TestFlight / production: HTTPS).
