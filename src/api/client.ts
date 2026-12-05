@@ -11,6 +11,11 @@ export class ApiError extends Error {
   }
 }
 
+/** True when the server rejected the stored Bearer token (orphan after DB wipe, etc.). */
+export function isSessionExpiredError(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 401;
+}
+
 async function request<T>(
   path: string,
   opts: { method?: string; body?: unknown; token?: string } = {},
