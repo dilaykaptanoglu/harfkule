@@ -17,9 +17,11 @@ import { colors, spacing } from '../theme/theme';
 type Props = {
   onAuthed: (session: Session) => void;
   onBack: () => void;
+  /** Shown when boot / API cleared a stale session (e.g. Render DB wipe). */
+  hint?: string | null;
 };
 
-export function AuthScreen({ onAuthed, onBack }: Props) {
+export function AuthScreen({ onAuthed, onBack, hint }: Props) {
   const [username, setUsername] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,8 +64,10 @@ export function AuthScreen({ onAuthed, onBack }: Props) {
           <Text style={styles.brand}>HarfKule</Text>
           <Text style={styles.title}>Kullanıcı adını seç</Text>
           <Text style={styles.sub}>
-            Arkadaşların seni bu isimle bulur. Şifre yok — cihazında saklanır.
+            Arkadaşların seni bu isimle bulur. Şifre yok — oturum cihazında saklanır. Sunucu
+            sıfırlanırsa (ücretsiz hosting) buradan tekrar kayıt olman gerekir.
           </Text>
+          {hint ? <Text style={styles.hint}>{hint}</Text> : null}
           <TextInput
             style={styles.input}
             autoCapitalize="none"
@@ -115,6 +119,12 @@ const styles = StyleSheet.create({
     color: 'rgba(247,241,227,0.7)',
     marginTop: spacing.sm,
     marginBottom: spacing.lg,
+    lineHeight: 22,
+  },
+  hint: {
+    fontFamily: 'DMSans_500Medium',
+    color: colors.gold,
+    marginBottom: spacing.md,
     lineHeight: 22,
   },
   input: {

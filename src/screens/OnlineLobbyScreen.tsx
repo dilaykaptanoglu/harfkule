@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   api,
   ApiError,
+  isSessionExpiredError,
   type GameSummary,
   type LobbyPayload,
   type MatchOffer,
@@ -27,6 +28,7 @@ type Props = {
   session: Session;
   onOpenGame: (gameId: string) => void;
   onLogout: () => void;
+  onSessionExpired: () => void;
   onBack: () => void;
 };
 
@@ -35,7 +37,13 @@ function secondsLeft(expiresAt: number | null | undefined) {
   return Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
 }
 
-export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Props) {
+export function OnlineLobbyScreen({
+  session,
+  onOpenGame,
+  onLogout,
+  onSessionExpired,
+  onBack,
+}: Props) {
   const [friends, setFriends] = useState<PublicUser[]>([]);
   const [games, setGames] = useState<GameSummary[]>([]);
   const [recent, setRecent] = useState<(PublicUser & { gameId: string; status: string })[]>([]);
@@ -48,6 +56,17 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
   const [loading, setLoading] = useState(true);
   const [groupSize, setGroupSize] = useState<3 | 4>(3);
   const openedGameRef = useRef<string | null>(null);
+
+  const handleApiError = useCallback(
+    (e: unknown, fallback: string) => {
+      if (isSessionExpiredError(e)) {
+        onSessionExpired();
+        return;
+      }
+      setMessage(e instanceof ApiError ? e.message : fallback);
+    },
+    [onSessionExpired],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -66,11 +85,11 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
         onOpenGame(m.activeGameId);
       }
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Sunucuya ulaşılamadı.');
+      handleApiError(e, 'Sunucuya ulaşılamadı.');
     } finally {
       setLoading(false);
     }
-  }, [session.token, onOpenGame]);
+  }, [session.token, onOpenGame, handleApiError]);
 
   useEffect(() => {
     const t0 = setTimeout(() => {
@@ -92,7 +111,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       const res = await api.searchUser(session.token, query.trim());
       setFound({ ...res.user, isFriend: res.isFriend });
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Arama başarısız.');
+      handleApiError(e, 'Arama başarısız.');
     } finally {
       setBusy(false);
     }
@@ -106,7 +125,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setFound((f) => (f ? { ...f, isFriend: true } : f));
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Eklenemedi.');
+      handleApiError(e, 'Eklenemedi.');
     } finally {
       setBusy(false);
     }
@@ -120,7 +139,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       await refresh();
       if (res.game.status === 'active') onOpenGame(res.game.id);
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Davet gönderilemedi.');
+      handleApiError(e, 'Davet gönderilemedi.');
     } finally {
       setBusy(false);
     }
@@ -132,7 +151,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       const res = await api.accept(session.token, gameId);
       onOpenGame(res.game.id);
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Kabul edilemedi.');
+      handleApiError(e, 'Kabul edilemedi.');
     } finally {
       setBusy(false);
     }
@@ -143,7 +162,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       await api.decline(session.token, gameId);
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Reddedilemedi.');
+      handleApiError(e, 'Reddedilemedi.');
     }
   }
 
@@ -154,7 +173,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage('Çevrimiçi rakip aranıyor…');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Kuyruğa girilemedi.');
+      handleApiError(e, 'Kuyruğa girilemedi.');
     } finally {
       setBusy(false);
     }
@@ -167,7 +186,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage('Arama iptal edildi.');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'İptal edilemedi.');
+      handleApiError(e, 'İptal edilemedi.');
     } finally {
       setBusy(false);
     }
@@ -184,7 +203,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage(res.waiting ? 'Rakibin kabulü bekleniyor…' : 'Kabul edildi.');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Kabul edilemedi.');
+      handleApiError(e, 'Kabul edilemedi.');
     } finally {
       setBusy(false);
     }
@@ -197,7 +216,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage('Eşleşme reddedildi.');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Reddedilemedi.');
+      handleApiError(e, 'Reddedilemedi.');
     } finally {
       setBusy(false);
     }
@@ -210,7 +229,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage(size === 2 ? '1v1 lobi kuruldu.' : `${size} kişilik grup kuruldu.`);
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Lobi kurulamadı.');
+      handleApiError(e, 'Lobi kurulamadı.');
     } finally {
       setBusy(false);
     }
@@ -226,7 +245,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage('Davet gönderildi.');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Davet gönderilemedi.');
+      handleApiError(e, 'Davet gönderilemedi.');
     } finally {
       setBusy(false);
     }
@@ -241,7 +260,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage(seeking ? 'Boş koltuklar için rastgele aranıyor…' : 'Rastgele arama durdu.');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Arama ayarlanamadı.');
+      handleApiError(e, 'Arama ayarlanamadı.');
     } finally {
       setBusy(false);
     }
@@ -258,7 +277,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setMessage('Lobiye katıldın.');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Kabul edilemedi.');
+      handleApiError(e, 'Kabul edilemedi.');
     } finally {
       setBusy(false);
     }
@@ -270,7 +289,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       await api.declineLobbyInvite(session.token, lobbyId);
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Reddedilemedi.');
+      handleApiError(e, 'Reddedilemedi.');
     } finally {
       setBusy(false);
     }
@@ -290,7 +309,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       }
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'İşlem başarısız.');
+      handleApiError(e, 'İşlem başarısız.');
     } finally {
       setBusy(false);
     }

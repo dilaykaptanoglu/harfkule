@@ -2,7 +2,7 @@
 
 TestFlight cannot reach `127.0.0.1`. Host this Express + SQLite API, then bake the HTTPS URL into Expo via `EXPO_PUBLIC_API_URL`.
 
-Free Render notes: spins down after ~15 min idle (~1 min wake); filesystem is **ephemeral** (SQLite resets on redeploy/spin-down). Fine for TestFlight MVP. Free plan **cannot** mount `/data` — use `DATA_DIR=/tmp/harfkule`.
+Free Render notes: spins down after ~15 min idle (~1 min wake); filesystem is **ephemeral** (SQLite resets on redeploy/spin-down — **all users/sessions/games wiped**). Device still holds the old token → every online action returns **`Geçersiz oturum`**. Recovery: app **Çıkış** → register again (same username is fine after wipe). Fine for TestFlight MVP. Free plan **cannot** mount `/data` — use `DATA_DIR=/tmp/harfkule`. For durable sessions, use a **paid Render disk** (`DATA_DIR=/data`) or Fly (`fly.toml` volume), then rebuild is not required for auth survival.
 
 ---
 

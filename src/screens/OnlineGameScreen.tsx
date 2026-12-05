@@ -13,7 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Board } from '../components/Board';
 import { BlankPicker } from '../components/BlankPicker';
 import { Rack } from '../components/Rack';
-import { api, ApiError, type GamePayload } from '../api/client';
+import { api, ApiError, isSessionExpiredError, type GamePayload } from '../api/client';
 import type { Session } from '../api/session';
 import type { OnlineGameView } from '../game/onlineView';
 import type { GameState, Letter, PendingPlacement } from '../game/types';
@@ -23,6 +23,7 @@ type Props = {
   session: Session;
   gameId: string;
   onExit: () => void;
+  onSessionExpired: () => void;
 };
 
 function toBoardState(view: OnlineGameView, pending: PendingPlacement[]): GameState {
@@ -47,7 +48,7 @@ function toBoardState(view: OnlineGameView, pending: PendingPlacement[]): GameSt
   };
 }
 
-export function OnlineGameScreen({ session, gameId, onExit }: Props) {
+export function OnlineGameScreen({ session, gameId, onExit, onSessionExpired }: Props) {
   const [payload, setPayload] = useState<GamePayload | null>(null);
   const [pending, setPending] = useState<PendingPlacement[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -69,9 +70,13 @@ export function OnlineGameScreen({ session, gameId, onExit }: Props) {
         return prev;
       });
     } catch (e) {
+      if (isSessionExpiredError(e)) {
+        onSessionExpired();
+        return;
+      }
       setError(e instanceof ApiError ? e.message : 'Oyun yüklenemedi.');
     }
-  }, [gameId, session.token]);
+  }, [gameId, session.token, onSessionExpired]);
 
   useEffect(() => {
     const t0 = setTimeout(() => {
@@ -163,6 +168,10 @@ export function OnlineGameScreen({ session, gameId, onExit }: Props) {
       setExchangeIds([]);
       setSelectedId(null);
     } catch (e) {
+      if (isSessionExpiredError(e)) {
+        onSessionExpired();
+        return;
+      }
       setError(e instanceof ApiError ? e.message : 'Hamle gönderilemedi.');
     } finally {
       setBusy(false);

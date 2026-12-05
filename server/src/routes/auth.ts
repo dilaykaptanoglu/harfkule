@@ -44,7 +44,9 @@ authRouter.post('/login', (req, res) => {
     .prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE AND token = ?')
     .get(username, token) as UserRow | undefined;
   if (!user) {
-    res.status(401).json({ error: 'Kullanıcı veya oturum bulunamadı.' });
+    res.status(401).json({
+      error: 'Kullanıcı veya oturum bulunamadı. Çıkış yapıp tekrar kayıt ol.',
+    });
     return;
   }
   res.json({

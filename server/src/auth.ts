@@ -12,7 +12,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   }
   const user = db.prepare('SELECT * FROM users WHERE token = ?').get(token) as UserRow | undefined;
   if (!user) {
-    res.status(401).json({ error: 'Geçersiz oturum.' });
+    // Common on free Render: ephemeral SQLite wipe after restart → device token orphaned.
+    res.status(401).json({
+      error: 'Geçersiz oturum. Çıkış yapıp tekrar kayıt ol.',
+    });
     return;
   }
   (req as AuthedRequest).user = user;
