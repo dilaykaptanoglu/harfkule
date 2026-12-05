@@ -18,7 +18,7 @@ async function request<T>(
   if (API_URL_UNCONFIGURED && !__DEV__) {
     throw new ApiError(
       0,
-      'Çevrimiçi API adresi henüz ayarlanmadı. Yerel oyun çevrimdışı çalışır.',
+      'Çevrimiçi API adresi henüz ayarlanmadı.',
     );
   }
 
@@ -36,7 +36,7 @@ async function request<T>(
   } catch {
     throw new ApiError(
       0,
-      'Sunucuya ulaşılamadı. İnternet bağlantını kontrol et veya yerel oyunu dene.',
+      'Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.',
     );
   }
   const data = await res.json().catch(() => ({}));

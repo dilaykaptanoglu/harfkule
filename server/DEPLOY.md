@@ -2,8 +2,6 @@
 
 TestFlight cannot reach `127.0.0.1`. Host this Express + SQLite API, then bake the HTTPS URL into Expo via `EXPO_PUBLIC_API_URL`.
 
-**Yerel pass-and-play does not need the API** (offline on-device).
-
 Free Render notes: spins down after ~15 min idle (~1 min wake); filesystem is **ephemeral** (SQLite resets on redeploy/spin-down). Fine for TestFlight MVP. Free plan **cannot** mount `/data` — use `DATA_DIR=/tmp/harfkule`.
 
 ---

@@ -55,7 +55,7 @@ export async function getExpoPushToken(): Promise<string | null> {
   }
 }
 
-/** Register this device with the API after login. No-op for local/offline play. */
+/** Register this device with the API after login. */
 export async function registerPushForSession(sessionToken: string): Promise<void> {
   try {
     const token = await getExpoPushToken();

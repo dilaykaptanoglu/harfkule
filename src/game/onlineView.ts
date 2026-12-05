@@ -14,7 +14,7 @@ export type OnlineGameView = Omit<GameState, 'bag' | 'players' | 'phase'> & {
   isYourTurn: boolean;
 };
 
-/** After a server-side move, skip the local pass-phone handoff. */
+/** Normalize legacy pass-phone handoff states if present in saved games. */
 export function clearPassPhone(state: GameState): GameState {
   if (state.phase !== 'passPhone') return state;
   return { ...state, phase: 'playing' };

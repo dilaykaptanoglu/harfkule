@@ -96,14 +96,9 @@ function switchTurn(state: GameState, message: string): GameState {
     ...state,
     currentPlayer: next,
     pending: [],
-    phase: 'passPhone',
+    phase: 'playing',
     message,
   };
-}
-
-export function acknowledgePassPhone(state: GameState): GameState {
-  if (state.phase !== 'passPhone') return state;
-  return { ...state, phase: 'playing' };
 }
 
 export function placePending(

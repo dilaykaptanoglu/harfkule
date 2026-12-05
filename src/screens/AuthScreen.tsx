@@ -36,7 +36,7 @@ export function AuthScreen({ onAuthed, onBack }: Props) {
       setError(
         e instanceof ApiError
           ? e.message
-          : 'Bağlantı hatası. Yerel oyun çevrimdışı çalışır; API adresi yapılandırılmamış olabilir.',
+          : 'Bağlantı hatası. API adresi yapılandırılmamış olabilir.',
       );
     } finally {
       setBusy(false);

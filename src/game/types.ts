@@ -69,6 +69,7 @@ export interface Player {
   score: number;
 }
 
+/** `passPhone` kept only for legacy persisted states; engine no longer enters it. */
 export type GamePhase = 'playing' | 'passPhone' | 'ended';
 
 export interface GameState {
