@@ -106,6 +106,8 @@ export type MatchOffer = {
 export type MatchStatus = {
   online: boolean;
   queued: boolean;
+  /** When queued: epoch ms when solo search expires with no match. */
+  searchExpiresAt?: number | null;
   lobby: LobbyPayload | null;
   offers: MatchOffer[];
   lobbyInvites: LobbyPayload[];

@@ -181,3 +181,5 @@ export type MatchOfferRow = {
 export const PRESENCE_ONLINE_MS = 45_000;
 export const INVITE_TTL_MS = 45_000;
 export const MATCH_OFFER_TTL_MS = 45_000;
+/** Solo random search gives up after this long with no match. */
+export const QUEUE_SEARCH_TTL_MS = 30_000;
