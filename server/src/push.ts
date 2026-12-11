@@ -112,8 +112,8 @@ export const pushCopy = {
     body: `${fromUsername} daveti reddetti`,
   }),
   yourTurn: (fromUsername: string) => ({
-    title: 'Sıra sende',
-    body: `${fromUsername} hamle yaptı — sıra sende`,
+    title: 'Oyun sırası sende',
+    body: `${fromUsername} hamle yaptı — oyun sırası sende`,
   }),
   matchReady: (fromUsername: string) => ({
     title: 'HarfKule',

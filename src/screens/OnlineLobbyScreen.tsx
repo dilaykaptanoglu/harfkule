@@ -23,6 +23,11 @@ import {
 import type { Session } from '../api/session';
 import { colors, spacing } from '../theme/theme';
 
+/** Keep in sync with server QUEUE_SEARCH_TTL_MS. */
+const QUEUE_SEARCH_MS = 30_000;
+const NO_MATCH_MESSAGE =
+  'Şu an çevrimiçi kimse bulunamadı. Daha sonra tekrar dene veya kullanıcı adıyla davet et.';
+
 type Props = {
   session: Session;
   onOpenGame: (gameId: string) => void;
@@ -47,7 +52,54 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [groupSize, setGroupSize] = useState<3 | 4>(3);
+  const [searchSecondsLeft, setSearchSecondsLeft] = useState<number | null>(null);
   const openedGameRef = useRef<string | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const searchingRef = useRef(false);
+
+  const clearSearchTimer = useCallback(() => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    if (searchTickRef.current) {
+      clearInterval(searchTickRef.current);
+      searchTickRef.current = null;
+    }
+    searchingRef.current = false;
+    setSearchSecondsLeft(null);
+  }, []);
+
+  const endSearchNoMatch = useCallback(async () => {
+    if (!searchingRef.current) return;
+    clearSearchTimer();
+    try {
+      await api.leaveQueue(session.token);
+    } catch {
+      // Still show the empty-pool message even if leave fails.
+    }
+    setMatch((m) => (m ? { ...m, queued: false } : m));
+    setMessage(NO_MATCH_MESSAGE);
+  }, [clearSearchTimer, session.token]);
+
+  const startSearchTimer = useCallback(
+    (expiresAt?: number | null) => {
+      clearSearchTimer();
+      searchingRef.current = true;
+      const endsAt = expiresAt && expiresAt > Date.now() ? expiresAt : Date.now() + QUEUE_SEARCH_MS;
+      const remainingMs = Math.max(0, endsAt - Date.now());
+      setSearchSecondsLeft(Math.max(1, Math.ceil(remainingMs / 1000)));
+      searchTickRef.current = setInterval(() => {
+        const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+        setSearchSecondsLeft(left);
+      }, 500);
+      searchTimerRef.current = setTimeout(() => {
+        void endSearchNoMatch();
+      }, remainingMs);
+    },
+    [clearSearchTimer, endSearchNoMatch],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -61,16 +113,29 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       setGames(g.games);
       setRecent(r.recent);
       setMatch(m);
+
+      if ((m.offers?.length ?? 0) > 0 || m.activeGameId) {
+        clearSearchTimer();
+      } else if (searchingRef.current && !m.queued) {
+        // Server TTL dropped us from the queue with no match.
+        clearSearchTimer();
+        setMessage(NO_MATCH_MESSAGE);
+      } else if (m.queued && !searchingRef.current) {
+        // Restored mid-search (app reopen / screen remount) — resume countdown.
+        startSearchTimer(m.searchExpiresAt);
+        setMessage((prev) => prev ?? 'Çevrimiçi rakip aranıyor…');
+      }
+
       if (m.activeGameId && openedGameRef.current !== m.activeGameId) {
         openedGameRef.current = m.activeGameId;
         onOpenGame(m.activeGameId);
       }
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Sunucuya ulaşılamadı.');
+      setMessage(e instanceof ApiError ? e.message : 'Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.');
     } finally {
       setLoading(false);
     }
-  }, [session.token, onOpenGame]);
+  }, [session.token, onOpenGame, clearSearchTimer, startSearchTimer]);
 
   useEffect(() => {
     const t0 = setTimeout(() => {
@@ -82,8 +147,9 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
     return () => {
       clearTimeout(t0);
       clearInterval(t);
+      clearSearchTimer();
     };
-  }, [refresh]);
+  }, [refresh, clearSearchTimer]);
 
   async function search() {
     setBusy(true);
@@ -149,12 +215,27 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
 
   async function findRandom() {
     setBusy(true);
+    clearSearchTimer();
     try {
-      await api.joinQueue(session.token);
-      setMessage('Çevrimiçi rakip aranıyor…');
+      const res = await api.joinQueue(session.token);
+      setMatch(res);
+      if ((res.offers?.length ?? 0) > 0) {
+        setMessage('Eşleşme bulundu — kabul veya reddet.');
+      } else if (res.queued) {
+        setMessage('Çevrimiçi rakip aranıyor…');
+        startSearchTimer(res.searchExpiresAt);
+      } else {
+        setMessage(NO_MATCH_MESSAGE);
+      }
+      if (res.activeGameId && openedGameRef.current !== res.activeGameId) {
+        openedGameRef.current = res.activeGameId;
+        onOpenGame(res.activeGameId);
+        return;
+      }
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'Kuyruğa girilemedi.');
+      clearSearchTimer();
+      setMessage(e instanceof ApiError ? e.message : 'Kuyruğa girilemedi. Bağlantını kontrol et.');
     } finally {
       setBusy(false);
     }
@@ -162,12 +243,14 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
 
   async function cancelQueue() {
     setBusy(true);
+    clearSearchTimer();
     try {
       await api.leaveQueue(session.token);
+      setMatch((m) => (m ? { ...m, queued: false } : m));
       setMessage('Arama iptal edildi.');
       await refresh();
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : 'İptal edilemedi.');
+      setMessage(e instanceof ApiError ? e.message : 'İptal edilemedi. Bağlantını kontrol et.');
     } finally {
       setBusy(false);
     }
@@ -455,7 +538,11 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
                 {match?.queued ? (
                   <>
                     <Text style={styles.cardTitle}>Rakip aranıyor…</Text>
-                    <Text style={styles.meta}>Eşleşme bulununca kabul/reddet göreceksin.</Text>
+                    <Text style={styles.meta}>
+                      {searchSecondsLeft != null
+                        ? `Eşleşme bulununca kabul/reddet göreceksin · ${searchSecondsLeft} sn`
+                        : 'Eşleşme bulununca kabul/reddet göreceksin.'}
+                    </Text>
                     <Pressable style={styles.smallBtn} onPress={cancelQueue} disabled={busy}>
                       <Text style={styles.smallBtnText}>İptal</Text>
                     </Pressable>
@@ -469,7 +556,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
                     >
                       <Text style={[styles.smallBtnText, styles.primaryBtnText]}>Çevrimiçi bul</Text>
                     </Pressable>
-                    <Text style={styles.meta}>Rastgele 1v1 · karşılıklı kabul</Text>
+                    <Text style={styles.meta}>Rastgele 1v1 · karşılıklı kabul · ~30 sn arama</Text>
                   </>
                 )}
               </View>

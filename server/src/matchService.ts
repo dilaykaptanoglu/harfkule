@@ -4,6 +4,7 @@ import {
   INVITE_TTL_MS,
   MATCH_OFFER_TTL_MS,
   PRESENCE_ONLINE_MS,
+  QUEUE_SEARCH_TTL_MS,
   type LobbyRow,
   type LobbySeatRow,
   type MatchOfferRow,
@@ -47,6 +48,9 @@ export function cleanupExpired() {
   for (const offer of expiredOffers) {
     expireOffer(offer);
   }
+
+  // Drop solo queue entries that waited too long without a match
+  db.prepare(`DELETE FROM match_queue WHERE joined_at < ?`).run(t - QUEUE_SEARCH_TTL_MS);
 
   // Expire lobby username invites
   const expiredSeats = db
@@ -676,7 +680,11 @@ export function getMatchStatus(user: UserRow) {
   tryMatch();
   heartbeat(user.id);
 
-  const queued = !!db.prepare(`SELECT 1 FROM match_queue WHERE user_id = ?`).get(user.id);
+  const queueRow = db
+    .prepare(`SELECT joined_at FROM match_queue WHERE user_id = ?`)
+    .get(user.id) as { joined_at: number } | undefined;
+  const queued = !!queueRow;
+  const searchExpiresAt = queueRow ? queueRow.joined_at + QUEUE_SEARCH_TTL_MS : null;
   const lobby = userBusyInLobby(user.id);
   const offers = db
     .prepare(
@@ -722,6 +730,7 @@ export function getMatchStatus(user: UserRow) {
   return {
     online: true,
     queued,
+    searchExpiresAt,
     lobby: lobby ? publicLobby(lobby, user.id) : null,
     offers: offers.map((o) => publicOffer(o, user.id)),
     lobbyInvites: invites.map((i) => publicLobby(getLobby(i.lobby_id)!, user.id)),
