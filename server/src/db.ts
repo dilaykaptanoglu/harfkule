@@ -124,12 +124,25 @@ if (!gameColNames.has('lobby_id')) {
   db.exec(`ALTER TABLE games ADD COLUMN lobby_id TEXT`);
 }
 
+/** Best-effort identity columns for device restore after token loss / DB wipe recovery. */
+const userCols = db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>;
+const userColNames = new Set(userCols.map((c) => c.name));
+if (!userColNames.has('device_id')) {
+  db.exec(`ALTER TABLE users ADD COLUMN device_id TEXT`);
+}
+if (!userColNames.has('device_secret')) {
+  db.exec(`ALTER TABLE users ADD COLUMN device_secret TEXT`);
+}
+db.exec(`CREATE INDEX IF NOT EXISTS idx_users_device ON users(device_id)`);
+
 export type UserRow = {
   id: string;
   username: string;
   display_name: string;
   token: string;
   created_at: number;
+  device_id?: string | null;
+  device_secret?: string | null;
 };
 
 export type GameRow = {

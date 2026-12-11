@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -10,29 +10,79 @@ import {
   TextInput,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ApiError, sessionFromRegister } from '../api/client';
+import { api, ApiError, sessionFromRegister } from '../api/client';
 import { saveSession, type Session } from '../api/session';
 import { colors, spacing } from '../theme/theme';
 
 type Props = {
   onAuthed: (session: Session) => void;
   onBack: () => void;
+  hint?: string | null;
 };
 
-export function AuthScreen({ onAuthed, onBack }: Props) {
+function localDefaultName() {
+  return `oyuncu${100 + Math.floor(Math.random() * 900)}`;
+}
+
+export function AuthScreen({ onAuthed, onBack, hint }: Props) {
   const [username, setUsername] = useState('');
+  const [suggested, setSuggested] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.suggestUsername();
+        if (cancelled) return;
+        setSuggested(res.username);
+        setUsername((cur) => (cur.trim() ? cur : res.username));
+      } catch {
+        if (cancelled) return;
+        const fallback = localDefaultName();
+        setSuggested(fallback);
+        setUsername((cur) => (cur.trim() ? cur : fallback));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function submit() {
     Keyboard.dismiss();
     setError(null);
     setBusy(true);
+    const chosen = username.trim();
     try {
-      const session = await sessionFromRegister(username.trim());
+      const session = await sessionFromRegister(chosen);
       await saveSession(session);
       onAuthed(session);
     } catch (e) {
+      if (
+        e instanceof ApiError &&
+        e.status === 409 &&
+        suggested &&
+        chosen.toLowerCase() === suggested.toLowerCase()
+      ) {
+        try {
+          const next = await api.suggestUsername();
+          setSuggested(next.username);
+          setUsername(next.username);
+          const session = await sessionFromRegister(next.username);
+          await saveSession(session);
+          onAuthed(session);
+          return;
+        } catch (retryErr) {
+          setError(
+            retryErr instanceof ApiError
+              ? retryErr.message
+              : 'Bağlantı hatası. API adresi yapılandırılmamış olabilir.',
+          );
+          return;
+        }
+      }
       setError(
         e instanceof ApiError
           ? e.message
@@ -63,14 +113,16 @@ export function AuthScreen({ onAuthed, onBack }: Props) {
           <Text style={styles.title}>Kullanıcı adını seç</Text>
           <Text style={styles.sub}>
             Arkadaşların seni bu isimle bulur. Şifre yok — cihazında saklanır.
+            Önerilen adı kullanabilir veya değiştirebilirsin.
           </Text>
+          {hint ? <Text style={styles.hint}>{hint}</Text> : null}
           <TextInput
             style={styles.input}
             autoCapitalize="none"
             autoCorrect={false}
             value={username}
             onChangeText={setUsername}
-            placeholder="ornek_oyuncu"
+            placeholder="oyuncu123"
             placeholderTextColor="rgba(247,241,227,0.35)"
             maxLength={20}
             returnKeyType="done"
@@ -127,6 +179,11 @@ const styles = StyleSheet.create({
     color: colors.cream,
     fontFamily: 'DMSans_500Medium',
     fontSize: 16,
+  },
+  hint: {
+    color: colors.gold,
+    fontFamily: 'DMSans_500Medium',
+    marginBottom: spacing.sm,
   },
   error: { color: colors.danger, marginTop: 10, fontFamily: 'DMSans_500Medium' },
   cta: {

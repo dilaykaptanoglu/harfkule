@@ -8,7 +8,16 @@ import {
   DMSans_700Bold,
 } from '@expo-google-fonts/dm-sans';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { clearSession, loadSession, type Session } from './src/api/session';
+import { api, restorePersistedIdentity, subscribeIdentityLost, subscribeSession } from './src/api/client';
+import {
+  clearSession,
+  loadIdentity,
+  loadRoute,
+  loadSession,
+  saveRoute,
+  saveSession,
+  type Session,
+} from './src/api/session';
 import {
   registerPushForSession,
   unregisterPushForSession,
@@ -32,15 +41,93 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [onlineGameId, setOnlineGameId] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
+  const [authHint, setAuthHint] = useState<string | null>(null);
 
   useEffect(() => {
-    loadSession()
-      .then((s) => {
-        setSession(s);
-        if (s) void registerPushForSession(s.token);
-      })
-      .finally(() => setBooting(false));
+    const unsubSession = subscribeSession((next) => {
+      setSession(next);
+      void registerPushForSession(next.token);
+    });
+    const unsubLost = subscribeIdentityLost(() => {
+      void clearSession();
+      setSession(null);
+      setOnlineGameId(null);
+      setAuthHint('Bu kullanıcı adı artık kullanılamıyor. Yeni bir ad seç.');
+      setScreen('auth');
+    });
+    return () => {
+      unsubSession();
+      unsubLost();
+    };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const stored = await loadSession();
+      const identity = await loadIdentity();
+      if (!stored && !identity) {
+        if (!cancelled) setBooting(false);
+        return;
+      }
+      try {
+        const restored = await restorePersistedIdentity();
+        if (cancelled) return;
+        if (restored) {
+          setSession(restored);
+          void registerPushForSession(restored.token);
+          const route = await loadRoute();
+          if (route?.screen === 'onlineGame' && route.gameId) {
+            try {
+              await api.getGame(restored.token, route.gameId);
+              if (cancelled) return;
+              setOnlineGameId(route.gameId);
+              setScreen('onlineGame');
+            } catch {
+              if (cancelled) return;
+              setScreen('lobby');
+            }
+          } else if (route?.screen === 'lobby') {
+            setScreen('lobby');
+          }
+        } else if (identity) {
+          setAuthHint('Bu kullanıcı adı artık kullanılamıyor. Yeni bir ad seç.');
+          setScreen('auth');
+        }
+      } catch {
+        // Network / cold start: keep local identity and retry from screens.
+        if (!cancelled && stored) {
+          setSession(stored);
+          void registerPushForSession(stored.token);
+          const route = await loadRoute();
+          if (route?.screen === 'onlineGame' && route.gameId) {
+            setOnlineGameId(route.gameId);
+            setScreen('onlineGame');
+          } else if (route?.screen === 'lobby') {
+            setScreen('lobby');
+          }
+        } else if (!cancelled && identity) {
+          const fallback: Session | null = stored;
+          if (fallback) {
+            setSession(fallback);
+          }
+        }
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    if (screen === 'lobby') void saveRoute({ screen: 'lobby' });
+    else if (screen === 'onlineGame' && onlineGameId) {
+      void saveRoute({ screen: 'onlineGame', gameId: onlineGameId });
+    } else if (screen === 'home') void saveRoute({ screen: 'home' });
+  }, [screen, onlineGameId, session]);
 
   const goOnline = useCallback(() => {
     if (session) setScreen('lobby');
@@ -52,6 +139,7 @@ export default function App() {
     await clearSession();
     setSession(null);
     setOnlineGameId(null);
+    setAuthHint(null);
     setScreen('home');
   }, [session]);
 
@@ -75,12 +163,18 @@ export default function App() {
   if (screen === 'auth') {
     body = (
       <AuthScreen
+        hint={authHint}
         onAuthed={(s) => {
           setSession(s);
+          setAuthHint(null);
+          void saveSession(s);
           void registerPushForSession(s.token);
           setScreen('lobby');
         }}
-        onBack={() => setScreen('home')}
+        onBack={() => {
+          setAuthHint(null);
+          setScreen('home');
+        }}
       />
     );
   } else if (screen === 'lobby' && session) {
@@ -101,6 +195,19 @@ export default function App() {
           setOnlineGameId(null);
           setScreen('lobby');
         }}
+      />
+    );
+  } else if ((screen === 'lobby' || screen === 'onlineGame') && !session) {
+    body = (
+      <AuthScreen
+        hint={authHint}
+        onAuthed={(s) => {
+          setSession(s);
+          setAuthHint(null);
+          void registerPushForSession(s.token);
+          setScreen('lobby');
+        }}
+        onBack={() => setScreen('home')}
       />
     );
   }

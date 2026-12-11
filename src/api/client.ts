@@ -1,25 +1,63 @@
 import { API_URL, API_URL_UNCONFIGURED } from './config';
-import type { Session } from './session';
+import {
+  getOrCreateDevice,
+  loadIdentity,
+  loadSession,
+  saveSession,
+  type Session,
+} from './session';
 import type { OnlineGameView } from '../game/onlineView';
 import type { PendingPlacement } from '../game/types';
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  cannotKeep?: boolean;
+  constructor(status: number, message: string, cannotKeep?: boolean) {
     super(message);
     this.status = status;
+    this.cannotKeep = cannotKeep;
   }
 }
 
-async function request<T>(
+/** True when the server rejected the stored Bearer token. */
+export function isSessionExpiredError(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 401;
+}
+
+type SessionListener = (session: Session) => void;
+const sessionListeners = new Set<SessionListener>();
+const lostListeners = new Set<() => void>();
+
+export function subscribeSession(listener: SessionListener): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+export function subscribeIdentityLost(listener: () => void): () => void {
+  lostListeners.add(listener);
+  return () => {
+    lostListeners.delete(listener);
+  };
+}
+
+function emitSession(session: Session) {
+  for (const listener of sessionListeners) listener(session);
+}
+
+function emitIdentityLost() {
+  for (const listener of lostListeners) listener();
+}
+
+let restoreInFlight: Promise<Session | null> | null = null;
+
+async function rawRequest<T>(
   path: string,
-  opts: { method?: string; body?: unknown; token?: string } = {},
+  opts: { method?: string; body?: unknown; token?: string; retried?: boolean } = {},
 ): Promise<T> {
   if (API_URL_UNCONFIGURED && !__DEV__) {
-    throw new ApiError(
-      0,
-      'Çevrimiçi API adresi henüz ayarlanmadı.',
-    );
+    throw new ApiError(0, 'Çevrimiçi API adresi henüz ayarlanmadı.');
   }
 
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -34,16 +72,81 @@ async function request<T>(
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
   } catch {
-    throw new ApiError(
-      0,
-      'Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.',
-    );
+    throw new ApiError(0, 'Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.');
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(res.status, data.error || `İstek başarısız (${res.status})`);
+    throw new ApiError(
+      res.status,
+      data.error || `İstek başarısız (${res.status})`,
+      !!data.cannotKeep,
+    );
   }
   return data as T;
+}
+
+export async function restorePersistedIdentity(): Promise<Session | null> {
+  if (restoreInFlight) return restoreInFlight;
+  restoreInFlight = (async () => {
+    const identity = await loadIdentity();
+    const stored = await loadSession();
+    if (!identity?.username && !stored?.user?.username) return null;
+    const device = await getOrCreateDevice();
+    const username = identity?.username || stored!.user.username;
+    try {
+      const data = await rawRequest<{
+        user: Session['user'];
+        token: string;
+        cannotKeep?: boolean;
+      }>('/auth/restore', {
+        method: 'POST',
+        body: {
+          username,
+          token: stored?.token,
+          deviceId: identity?.deviceId || device.deviceId,
+          deviceSecret: identity?.deviceSecret || device.deviceSecret,
+        },
+      });
+      const next: Session = { token: data.token, user: data.user };
+      await saveSession(next);
+      emitSession(next);
+      return next;
+    } catch (e) {
+      if (e instanceof ApiError && e.cannotKeep) return null;
+      throw e;
+    }
+  })().finally(() => {
+    restoreInFlight = null;
+  });
+  return restoreInFlight;
+}
+
+async function request<T>(
+  path: string,
+  opts: { method?: string; body?: unknown; token?: string; retried?: boolean } = {},
+): Promise<T> {
+  try {
+    return await rawRequest<T>(path, opts);
+  } catch (e) {
+    if (
+      opts.token &&
+      !opts.retried &&
+      e instanceof ApiError &&
+      e.status === 401 &&
+      !path.startsWith('/auth/restore')
+    ) {
+      try {
+        const restored = await restorePersistedIdentity();
+        if (restored) {
+          return await rawRequest<T>(path, { ...opts, token: restored.token, retried: true });
+        }
+        emitIdentityLost();
+      } catch (restoreErr) {
+        if (restoreErr instanceof ApiError && restoreErr.status === 0) throw restoreErr;
+      }
+    }
+    throw e;
+  }
 }
 
 export type PublicUser = { id: string; username: string; displayName: string };
@@ -116,15 +219,28 @@ export type MatchStatus = {
 
 export const api = {
   health: () => request<{ ok: boolean }>('/health'),
-  register: (username: string) =>
-    request<{ user: PublicUser; token: string }>('/auth/register', {
+  suggestUsername: () => request<{ username: string }>('/auth/suggest-username'),
+  register: async (username: string) => {
+    const device = await getOrCreateDevice();
+    return request<{ user: PublicUser; token: string }>('/auth/register', {
       method: 'POST',
-      body: { username },
-    }),
+      body: { username, deviceId: device.deviceId, deviceSecret: device.deviceSecret },
+    });
+  },
   login: (username: string, token: string) =>
     request<{ user: PublicUser; token: string }>('/auth/login', {
       method: 'POST',
       body: { username, token },
+    }),
+  restore: (body: {
+    username: string;
+    token?: string;
+    deviceId: string;
+    deviceSecret: string;
+  }) =>
+    request<{ user: PublicUser; token: string }>('/auth/restore', {
+      method: 'POST',
+      body,
     }),
   me: (token: string) => request<{ user: PublicUser }>('/auth/me', { token }),
   registerPushToken: (token: string, pushToken: string) =>
@@ -235,5 +351,7 @@ export const api = {
 
 export async function sessionFromRegister(username: string): Promise<Session> {
   const data = await api.register(username);
-  return { token: data.token, user: data.user };
+  const session = { token: data.token, user: data.user };
+  await saveSession(session);
+  return session;
 }

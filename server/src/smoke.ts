@@ -250,6 +250,88 @@ async function main() {
   assert.equal(unreg.res.status, 200, JSON.stringify(unreg.body));
   assert.equal(db.prepare(`SELECT 1 FROM device_tokens WHERE token = ?`).get(pushTok), undefined);
 
+  // --- Default unique username + silent restore ---
+  const sug1 = await json('/auth/suggest-username');
+  assert.equal(sug1.res.status, 200, JSON.stringify(sug1.body));
+  assert.match(String(sug1.body.username), /^oyuncu[0-9]+$/);
+  const sug2 = await json('/auth/suggest-username');
+  assert.equal(sug2.res.status, 200);
+
+  const deviceId = `dev_smoke_${Date.now().toString(36)}`;
+  const deviceSecret = `sec_smoke_${Date.now().toString(36)}`;
+  const uRestore = `keep_${Date.now().toString(36)}`.slice(0, 20);
+  const created = await json('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: uRestore, deviceId, deviceSecret }),
+  });
+  assert.equal(created.res.status, 201, JSON.stringify(created.body));
+
+  const stillValid = await json('/auth/restore', {
+    method: 'POST',
+    body: JSON.stringify({
+      username: uRestore,
+      token: created.body.token,
+      deviceId,
+      deviceSecret,
+    }),
+  });
+  assert.equal(stillValid.res.status, 200, JSON.stringify(stillValid.body));
+  assert.equal(stillValid.body.user.username, uRestore);
+  assert.equal(stillValid.body.token, created.body.token);
+
+  const byDevice = await json('/auth/restore', {
+    method: 'POST',
+    body: JSON.stringify({
+      username: uRestore,
+      token: 'stale-token',
+      deviceId,
+      deviceSecret,
+    }),
+  });
+  assert.equal(byDevice.res.status, 200, JSON.stringify(byDevice.body));
+  assert.equal(byDevice.body.user.username, uRestore);
+  assert.notEqual(byDevice.body.token, 'stale-token');
+
+  db.prepare(`DELETE FROM users WHERE username = ? COLLATE NOCASE`).run(uRestore);
+  const recreated = await json('/auth/restore', {
+    method: 'POST',
+    body: JSON.stringify({
+      username: uRestore,
+      token: byDevice.body.token,
+      deviceId,
+      deviceSecret,
+    }),
+  });
+  assert.equal(recreated.res.status, 201, JSON.stringify(recreated.body));
+  assert.equal(recreated.body.user.username, uRestore);
+
+  const takenName = `taken_${Date.now().toString(36)}`.slice(0, 20);
+  const owner = await json('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      username: takenName,
+      deviceId: 'other_dev',
+      deviceSecret: 'other_sec',
+    }),
+  });
+  assert.equal(owner.res.status, 201, JSON.stringify(owner.body));
+  const renamed = await json('/auth/restore', {
+    method: 'POST',
+    body: JSON.stringify({
+      username: takenName,
+      token: 'gone',
+      deviceId: 'wiped_dev',
+      deviceSecret: 'wiped_sec',
+    }),
+  });
+  assert.equal(renamed.res.status, 201, JSON.stringify(renamed.body));
+  assert.notEqual(renamed.body.user.username, takenName);
+  assert.equal(renamed.body.usernameChanged, true);
+
+  const meAfter = await json('/auth/me', { token: recreated.body.token });
+  assert.equal(meAfter.res.status, 200, JSON.stringify(meAfter.body));
+  assert.equal(meAfter.body.user.username, uRestore);
+
   console.log('server smoke ok', {
     u1,
     u2,
