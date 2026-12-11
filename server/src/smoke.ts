@@ -47,6 +47,14 @@ async function main() {
   });
   assert.equal(add.res.status, 200, JSON.stringify(add.body));
 
+  const earlyPush = `ExponentPushToken[smoke_early_${Date.now().toString(36)}]`;
+  const earlyReg = await json('/auth/push-token', {
+    method: 'POST',
+    token: tokenB,
+    body: JSON.stringify({ token: earlyPush }),
+  });
+  assert.equal(earlyReg.res.status, 200, JSON.stringify(earlyReg.body));
+
   const challenge = await json('/games/challenge', {
     method: 'POST',
     token: tokenA,

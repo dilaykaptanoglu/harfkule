@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts, Fraunces_700Bold } from '@expo-google-fonts/fraunces';
@@ -12,8 +12,10 @@ import { api, restorePersistedIdentity, subscribeIdentityLost, subscribeSession 
 import {
   clearSession,
   loadIdentity,
+  loadParkedGameIds,
   loadRoute,
   loadSession,
+  saveParkedGameIds,
   saveRoute,
   saveSession,
   type Session,
@@ -42,6 +44,8 @@ export default function App() {
   const [onlineGameId, setOnlineGameId] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   const [authHint, setAuthHint] = useState<string | null>(null);
+  const [parkedGameIds, setParkedGameIds] = useState<string[]>([]);
+  const parkedGameIdsRef = useRef<string[]>([]);
 
   useEffect(() => {
     const unsubSession = subscribeSession((next) => {
@@ -66,6 +70,11 @@ export default function App() {
     (async () => {
       const stored = await loadSession();
       const identity = await loadIdentity();
+      const parked = await loadParkedGameIds();
+      if (!cancelled) {
+        parkedGameIdsRef.current = parked;
+        setParkedGameIds(parked);
+      }
       if (!stored && !identity) {
         if (!cancelled) setBooting(false);
         return;
@@ -137,6 +146,8 @@ export default function App() {
   const logout = useCallback(async () => {
     if (session) await unregisterPushForSession(session.token);
     await clearSession();
+    parkedGameIdsRef.current = [];
+    setParkedGameIds([]);
     setSession(null);
     setOnlineGameId(null);
     setAuthHint(null);
@@ -144,9 +155,25 @@ export default function App() {
   }, [session]);
 
   const openOnlineGame = useCallback((id: string) => {
+    const next = parkedGameIdsRef.current.filter((gameId) => gameId !== id);
+    parkedGameIdsRef.current = next;
+    setParkedGameIds(next);
+    void saveParkedGameIds(next);
     setOnlineGameId(id);
     setScreen('onlineGame');
   }, []);
+
+  const leaveOnlineGame = useCallback(() => {
+    const id = onlineGameId;
+    if (id && !parkedGameIdsRef.current.includes(id)) {
+      const next = [...parkedGameIdsRef.current, id];
+      parkedGameIdsRef.current = next;
+      setParkedGameIds(next);
+      void saveParkedGameIds(next);
+    }
+    setOnlineGameId(null);
+    setScreen('lobby');
+  }, [onlineGameId]);
 
   if (!fontsLoaded || booting) {
     return (
@@ -181,6 +208,7 @@ export default function App() {
     body = (
       <OnlineLobbyScreen
         session={session}
+        parkedGameIds={parkedGameIds}
         onOpenGame={openOnlineGame}
         onLogout={logout}
         onBack={() => setScreen('home')}
@@ -191,10 +219,7 @@ export default function App() {
       <OnlineGameScreen
         session={session}
         gameId={onlineGameId}
-        onExit={() => {
-          setOnlineGameId(null);
-          setScreen('lobby');
-        }}
+        onExit={leaveOnlineGame}
       />
     );
   } else if ((screen === 'lobby' || screen === 'onlineGame') && !session) {
