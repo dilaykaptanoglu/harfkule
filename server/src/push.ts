@@ -63,6 +63,9 @@ async function sendExpoPush(tokens: string[], message: PushMessage): Promise<voi
     title: message.title,
     body: message.body,
     data: message.data ?? {},
+    priority: 'high' as const,
+    // iOS shows the banner while the app is backgrounded or locked.
+    interruptionLevel: 'active' as const,
   }));
 
   const res = await fetch(EXPO_PUSH_URL, {
@@ -82,19 +85,88 @@ async function sendExpoPush(tokens: string[], message: PushMessage): Promise<voi
   }
 
   const json = (await res.json().catch(() => null)) as
-    | { data?: Array<{ status?: string; details?: { error?: string }; message?: string }> }
+    | {
+        data?: Array<{
+          status?: string;
+          id?: string;
+          details?: { error?: string };
+          message?: string;
+        }>;
+        errors?: Array<{ code?: string; message?: string }>;
+      }
     | null;
+  if (json?.errors?.length) {
+    console.error('[push] Expo request errors', json.errors.map((e) => e.code || e.message).join(', '));
+  }
   const tickets = json?.data;
   if (!Array.isArray(tickets)) return;
 
   const dead: string[] = [];
+  const receiptIds: string[] = [];
   for (let i = 0; i < tickets.length; i++) {
     const ticket = tickets[i];
-    if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
-      const token = tokens[i];
-      if (token) dead.push(token);
+    if (ticket?.status === 'error') {
+      console.error(
+        '[push] ticket error',
+        ticket.details?.error ?? 'unknown',
+        ticket.message ?? '',
+        tokenHint(tokens[i]),
+      );
+      if (ticket.details?.error === 'DeviceNotRegistered') {
+        const token = tokens[i];
+        if (token) dead.push(token);
+      }
+    } else if (ticket?.status === 'ok' && ticket.id) {
+      receiptIds.push(ticket.id);
     }
   }
+  if (dead.length) removeInvalidTokens(dead);
+  if (receiptIds.length) scheduleReceiptCheck(receiptIds, tokens);
+}
+
+function tokenHint(token: string | undefined): string {
+  if (!token) return '';
+  return token.length <= 12 ? '[token]' : `…${token.slice(-8)}`;
+}
+
+function scheduleReceiptCheck(ids: string[], tokens: string[]) {
+  const timer = setTimeout(() => {
+    void checkReceipts(ids, tokens).catch((err) => {
+      console.error('[push] receipt check failed', err);
+    });
+  }, 20_000);
+  timer.unref?.();
+}
+
+async function checkReceipts(ids: string[], tokens: string[]): Promise<void> {
+  const res = await fetch('https://exp.host/--/api/v2/push/getReceipts', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    console.error('[push] receipt HTTP', res.status, text.slice(0, 300));
+    return;
+  }
+  const json = (await res.json().catch(() => null)) as
+    | {
+        data?: Record<string, { status?: string; message?: string; details?: { error?: string } }>;
+      }
+    | null;
+  const receipts = json?.data;
+  if (!receipts) return;
+  const dead: string[] = [];
+  ids.forEach((id, i) => {
+    const receipt = receipts[id];
+    if (!receipt || receipt.status !== 'error') return;
+    const code = receipt.details?.error ?? 'unknown';
+    console.error('[push] receipt error', code, receipt.message ?? '', tokenHint(tokens[i]));
+    if (code === 'DeviceNotRegistered' && tokens[i]) dead.push(tokens[i]!);
+  });
   if (dead.length) removeInvalidTokens(dead);
 }
 

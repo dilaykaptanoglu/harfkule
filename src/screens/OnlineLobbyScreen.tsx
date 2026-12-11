@@ -27,9 +27,11 @@ import { colors, spacing } from '../theme/theme';
 const QUEUE_SEARCH_MS = 30_000;
 const NO_MATCH_MESSAGE =
   'Şu an çevrimiçi kimse bulunamadı. Daha sonra tekrar dene veya kullanıcı adıyla davet et.';
+const NO_PARKED_GAMES: string[] = [];
 
 type Props = {
   session: Session;
+  parkedGameIds?: string[];
   onOpenGame: (gameId: string) => void;
   onLogout: () => void;
   onBack: () => void;
@@ -40,7 +42,13 @@ function secondsLeft(expiresAt: number | null | undefined) {
   return Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
 }
 
-export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Props) {
+export function OnlineLobbyScreen({
+  session,
+  parkedGameIds = NO_PARKED_GAMES,
+  onOpenGame,
+  onLogout,
+  onBack,
+}: Props) {
   const [friends, setFriends] = useState<PublicUser[]>([]);
   const [games, setGames] = useState<GameSummary[]>([]);
   const [recent, setRecent] = useState<(PublicUser & { gameId: string; status: string })[]>([]);
@@ -126,7 +134,13 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
         setMessage((prev) => prev ?? 'Çevrimiçi rakip aranıyor…');
       }
 
-      if (m.activeGameId && openedGameRef.current !== m.activeGameId) {
+      // Auto-open a newly active game, but stay on the lobby for a game the
+      // player already left until they choose to return.
+      if (
+        m.activeGameId &&
+        openedGameRef.current !== m.activeGameId &&
+        !parkedGameIds.includes(m.activeGameId)
+      ) {
         openedGameRef.current = m.activeGameId;
         onOpenGame(m.activeGameId);
       }
@@ -135,7 +149,7 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
     } finally {
       setLoading(false);
     }
-  }, [session.token, onOpenGame, clearSearchTimer, startSearchTimer]);
+  }, [session.token, onOpenGame, clearSearchTimer, startSearchTimer, parkedGameIds]);
 
   useEffect(() => {
     const t0 = setTimeout(() => {
@@ -227,7 +241,11 @@ export function OnlineLobbyScreen({ session, onOpenGame, onLogout, onBack }: Pro
       } else {
         setMessage(NO_MATCH_MESSAGE);
       }
-      if (res.activeGameId && openedGameRef.current !== res.activeGameId) {
+      if (
+        res.activeGameId &&
+        openedGameRef.current !== res.activeGameId &&
+        !parkedGameIds.includes(res.activeGameId)
+      ) {
         openedGameRef.current = res.activeGameId;
         onOpenGame(res.activeGameId);
         return;

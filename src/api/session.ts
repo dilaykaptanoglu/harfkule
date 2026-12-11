@@ -4,6 +4,8 @@ const SESSION_KEY = 'harfkule.session.v1';
 const IDENTITY_KEY = 'harfkule.identity.v1';
 const DEVICE_KEY = 'harfkule.device.v1';
 const ROUTE_KEY = 'harfkule.route.v1';
+const PARKED_GAMES_KEY = 'harfkule.parkedGames.v1';
+const PUSH_TOKEN_KEY = 'harfkule.pushToken.v1';
 
 export type Session = {
   token: string;
@@ -52,7 +54,7 @@ export async function saveSession(session: Session): Promise<void> {
 }
 
 export async function clearSession(): Promise<void> {
-  await AsyncStorage.removeMany([SESSION_KEY, IDENTITY_KEY, ROUTE_KEY]);
+  await AsyncStorage.removeMany([SESSION_KEY, IDENTITY_KEY, ROUTE_KEY, PARKED_GAMES_KEY, PUSH_TOKEN_KEY]);
 }
 
 export async function getOrCreateDevice(): Promise<DeviceCreds> {
@@ -107,4 +109,34 @@ export async function loadRoute(): Promise<SavedRoute | null> {
   } catch {
     return null;
   }
+}
+
+/** Games the player left for the lobby. Lobby must not auto-open these. */
+export async function loadParkedGameIds(): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(PARKED_GAMES_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string' && id.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveParkedGameIds(ids: string[]): Promise<void> {
+  await AsyncStorage.setItem(PARKED_GAMES_KEY, JSON.stringify(ids));
+}
+
+export async function loadStoredPushToken(): Promise<string | null> {
+  const raw = await AsyncStorage.getItem(PUSH_TOKEN_KEY);
+  return raw && raw.trim() ? raw.trim() : null;
+}
+
+export async function saveStoredPushToken(token: string | null): Promise<void> {
+  if (!token) {
+    await AsyncStorage.removeItem(PUSH_TOKEN_KEY);
+    return;
+  }
+  await AsyncStorage.setItem(PUSH_TOKEN_KEY, token);
 }
